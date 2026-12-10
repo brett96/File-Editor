@@ -8,16 +8,33 @@
  *   native dialogs here.
  * - "Run git command" shows the exact command in a native confirmation dialog before it runs,
  *   so nothing but the user can run an arbitrary git command.
- * - GitHub: the user's personal access token is checked against api.github.com, encrypted
- *   with the OS keychain (safeStorage) and given to git only for github.com remotes, through
- *   a credential helper that reads it from the environment. API calls use their own session
- *   that can reach only api.github.com.
+ * - GitHub (electron/github.ts): the connected account's token is given to git only for
+ *   github.com remotes, through a credential helper that reads it from the environment.
+ * - Clone / Copy files / Download .zip take any repository link (parseRepoLink). Copying a
+ *   GitHub repository downloads its archive, so it works without git; elsewhere it is a
+ *   shallow clone with the .git folder removed.
+ * - Create on GitHub turns a folder into a repository when it isn't one (git init, a first
+ *   commit of everything not ignored), creates the repository on GitHub and pushes.
  */
-import { app, dialog, ipcMain, safeStorage, session, shell, type BrowserWindow, type IpcMainInvokeEvent, type Session } from 'electron';
+import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { cloneFolderName, isRefName, isRemoteUrl, isRepoPath, parseGithubRemote, parseRemotes, parseWorktrees, splitCommandLine } from '../src/core/git/parse';
+import { lstat, mkdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  isGithubOwner,
+  isGithubRepoName,
+  isRefName,
+  isRepoPath,
+  linkFolderName,
+  parseGithubRemote,
+  parseRemotes,
+  parseRepoLink,
+  parseWorktrees,
+  safeFolderName,
+  splitCommandLine,
+} from '../src/core/git/parse';
+import * as gh from './github';
+import { ExtractError, extractRepoZip } from './zip-extract';
 import {
   CHANGES_WORKTREE,
   GitError,
@@ -49,64 +66,9 @@ type Ctx = { folder?: unknown; file?: unknown };
 
 const running = new Map<string, AbortController>();
 
-// ── GitHub ─────────────────────────────────────────────────────────────────
-const GITHUB_API = 'https://api.github.com';
-const githubFile = () => join(app.getPath('userData'), 'github.json');
-let githubToken: string | null | undefined;
-let githubLogin: string | null = null;
-let githubSession: Session | null = null;
-
-function apiSession(): Session {
-  if (!githubSession) {
-    githubSession = session.fromPartition('file-editor-github');
-    githubSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
-    githubSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !d.url.startsWith(`${GITHUB_API}/`) }));
-  }
-  return githubSession;
-}
-
-async function loadGithub(): Promise<string | null> {
-  if (githubToken !== undefined) return githubToken;
-  githubToken = null;
-  try {
-    const saved = JSON.parse(await readFile(githubFile(), 'utf8')) as { token?: string; login?: string };
-    if (saved.token && safeStorage.isEncryptionAvailable()) {
-      githubToken = safeStorage.decryptString(Buffer.from(saved.token, 'base64'));
-      githubLogin = saved.login ?? null;
-    }
-  } catch {
-    /* not connected */
-  }
-  return githubToken;
-}
-
-async function github<T>(path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
-  const token = init.token ?? (await loadGithub());
-  if (!token) throw new GitError('Connect your GitHub account first.', 'auth');
-  const res = await apiSession().fetch(`${GITHUB_API}${path}`, {
-    method: init.method ?? 'GET',
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${token}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': `FileEditor/${app.getVersion()}`,
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: init.body ? JSON.stringify(init.body) : undefined,
-    signal: AbortSignal.timeout(30_000),
-  });
-  const json = (await res.json().catch(() => null)) as { message?: string; errors?: { message?: string }[] } | null;
-  if (!res.ok) {
-    const detail = json?.errors?.[0]?.message ?? json?.message ?? `HTTP ${res.status}`;
-    if (res.status === 401) throw new GitError('GitHub didn’t accept the token. It may have expired: connect again with a new one.', 'auth');
-    throw new GitError(`GitHub: ${detail}`, 'failed');
-  }
-  return json as T;
-}
-
-/** git settings that make it sign in to github.com with the connected token (from the environment). */
+/** git settings that make it sign in to github.com with the connected account (token from the environment). */
 async function githubCredentials(): Promise<Pick<RunOptions, 'config' | 'env'>> {
-  const token = await loadGithub();
+  const token = await gh.loadToken();
   if (!token) return {};
   return {
     // the empty value drops any other helper for github.com, then ours answers "get" only
@@ -155,6 +117,226 @@ function progressTarget(deps: GitDeps, opId: string | null) {
   };
 }
 
+// ── clone, copy, download ──────────────────────────────────────────────────
+const exists = (p: string) => lstat(p).then(() => true, () => false);
+const isHash = (s: string) => /^[0-9a-f]{7,64}$/i.test(s);
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * The name, email and first commit a brand-new repository needs: when git has no name or email
+ * yet, the connected GitHub account's are set for this repository (with GitHub's private
+ * no-reply address). Returns whether it set them.
+ */
+async function ensureIdentity(root: string): Promise<boolean> {
+  const get = async (key: string) => (await runGit(root, ['config', '--get', key], { okCodes: [1] })).stdout.trim();
+  const [name, email] = [await get('user.name'), await get('user.email')];
+  if (name && email) return false;
+  const user = gh.connectedUser();
+  if (!user) throw new GitError('Set your name and email for commits first (Git ⋯ menu ▸ Your name & email…).', 'invalid');
+  if (!name) await runGit(root, ['config', '--local', 'user.name', user.name || user.login]);
+  if (!email) await runGit(root, ['config', '--local', 'user.email', user.id ? `${user.id}+${user.login}@users.noreply.github.com` : `${user.login}@users.noreply.github.com`]);
+  return true;
+}
+
+/** Commits everything in a repository that has no commits yet (an empty folder gets a README). */
+async function firstCommit(root: string, message: string, readme: { title: string; text: string }): Promise<void> {
+  await runGit(root, ['add', '-A']);
+  const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'])).stdout;
+  if (!staged) {
+    const file = join(root, 'README.md');
+    if (!(await exists(file))) await writeFile(file, `# ${readme.title}\n${readme.text ? `\n${readme.text}\n` : ''}`);
+    await runGit(root, ['add', '--', 'README.md']);
+  }
+  await runGit(root, ['commit', '-m', message]);
+}
+
+/**
+ * GitHub links put the branch and a folder in one path (…/tree/feature/login/src), so for a
+ * branch with "/" in it, the split parseRepoLink guessed may be wrong: try the longer names.
+ */
+async function resolveGithubRef(owner: string, repo: string, ref: string, path: string | null): Promise<{ ref: string; path: string | null }> {
+  if (!path) return { ref, path };
+  const parts = [...ref.split('/'), ...path.split('/')];
+  const first = ref.split('/').length;
+  if (await gh.refExists(owner, repo, ref)) return { ref, path };
+  for (let n = first + 1; n <= Math.min(parts.length, first + 4); n++) {
+    const candidate = parts.slice(0, n).join('/');
+    if (isRefName(candidate) && (await gh.refExists(owner, repo, candidate))) return { ref: candidate, path: parts.slice(n).join('/') || null };
+  }
+  return { ref, path };
+}
+
+async function cloneOrCopy(deps: GitDeps, a: Record<string, unknown>, network: RunOptions, signal: AbortSignal, progress: (line: string) => void) {
+  const link = parseRepoLink(a.url);
+  if (!link) throw new GitError('That isn’t a repository link. Paste one such as https://github.com/owner/repo, git@host:owner/repo.git or owner/repo.', 'invalid');
+  const mode = a.mode === 'copy' || a.mode === 'zip' ? a.mode : 'clone';
+  const typed = typeof a.branch === 'string' ? a.branch.trim() : '';
+  if (typed && !isRefName(typed) && !isHash(typed)) throw new GitError('That isn’t a valid branch, tag or commit name.', 'invalid');
+  let ref = typed || link.ref;
+  let path = link.path;
+  const refIsCommit = !!ref && (ref === link.ref ? link.refIsCommit : /^[0-9a-f]{40}$/i.test(ref));
+  if (link.github && ref && !typed && path && !refIsCommit) ({ ref, path } = await resolveGithubRef(link.github.owner, link.github.repo, ref, path));
+  // only "Copy files" can take a single folder
+  if (mode !== 'copy' || a.onlyPath === false) path = null;
+  const w = deps.window();
+
+  if (mode === 'zip') {
+    if (!link.github) throw new GitError('Download .zip works for GitHub repositories. Use Clone or Copy files for this one.', 'invalid');
+    const { owner, repo } = link.github;
+    const defaultName = `${repo}${ref ? `-${ref.replace(/[^A-Za-z0-9._-]+/g, '-')}` : ''}.zip`;
+    const pick = await (w
+      ? dialog.showSaveDialog(w, { title: 'Save the repository as', defaultPath: join(app.getPath('downloads'), defaultName), filters: [{ name: 'Zip archive', extensions: ['zip'] }] })
+      : null);
+    if (!pick || pick.canceled || !pick.filePath) return { cancelled: true };
+    const bytes = await gh.downloadArchive(owner, repo, ref, { signal, onProgress: progress });
+    await writeFile(pick.filePath, bytes);
+    shell.showItemInFolder(pick.filePath);
+    return { saved: basename(pick.filePath) };
+  }
+
+  const name = typeof a.folderName === 'string' && a.folderName.trim() ? a.folderName.trim() : linkFolderName({ ...link, path }, mode === 'copy');
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(name) || name === '.' || name === '..') throw new GitError('Use letters, numbers, ".", "-" and "_" for the folder name.', 'invalid');
+  const pick = await (w
+    ? dialog.showOpenDialog(w, {
+        title: mode === 'clone' ? 'Clone into which folder?' : 'Copy the files into which folder?',
+        buttonLabel: mode === 'clone' ? 'Clone here' : 'Copy here',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+    : null);
+  if (!pick || pick.canceled || !pick.filePaths[0]) return { cancelled: true };
+  const parent = await realpath(pick.filePaths[0]);
+  const dest = join(parent, name);
+  if (await exists(dest)) throw new GitError(`${name} already exists in that folder. Pick another place or folder name.`, 'invalid');
+
+  if (mode === 'clone') {
+    const shallow = a.shallow === true && !refIsCommit;
+    const out = await cloneRepo(parent, link.cloneUrl, name, { ...network, branch: ref && !refIsCommit ? ref : undefined, depth: shallow ? 1 : undefined });
+    if (ref && refIsCommit) await runGit(out, ['checkout', '--detach', ref]);
+    return { folder: deps.addFolder(await realpath(out)), mode };
+  }
+
+  // copy: the files only, no history
+  let skipped = 0;
+  if (link.github) {
+    const bytes = await gh.downloadArchive(link.github.owner, link.github.repo, ref, { signal, onProgress: progress });
+    progress('Unpacking…');
+    try {
+      ({ skipped } = await extractRepoZip(bytes, dest, { subpath: path, signal, onProgress: (n, total) => progress(`Unpacking… ${n} of ${total} files`) }));
+    } catch (err) {
+      await rm(dest, { recursive: true, force: true }).catch(() => undefined);
+      if (err instanceof ExtractError) throw new GitError(err.message, signal.aborted ? 'cancelled' : 'failed');
+      throw err;
+    }
+  } else {
+    // a shallow clone next to the destination, then only its files are kept
+    const tmp = await cloneRepo(parent, link.cloneUrl, `.partial-${randomUUID().slice(0, 8)}`, { ...network, branch: ref && !refIsCommit ? ref : undefined, depth: refIsCommit ? undefined : 1 });
+    try {
+      if (ref && refIsCommit) await runGit(tmp, ['checkout', '--detach', ref]);
+      if (path) {
+        const src = resolve(tmp, ...path.split('/'));
+        if (!src.startsWith(`${tmp}${sep}`) || !(await exists(src))) throw new GitError(`${path} isn’t in the repository (at that branch).`, 'invalid');
+        if ((await lstat(src)).isDirectory()) await rename(src, dest);
+        else {
+          await mkdir(dest);
+          await rename(src, join(dest, basename(src)));
+        }
+      } else {
+        await rm(join(tmp, '.git'), { recursive: true, force: true });
+        await rename(tmp, dest);
+      }
+    } finally {
+      await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  // optionally start a new repository with the copied files
+  let committed: boolean | null = null;
+  if (a.newRepo === true) {
+    await initRepo(dest, 'main');
+    committed = false;
+    try {
+      await ensureIdentity(dest);
+      await firstCommit(dest, `Copy of ${link.github ? `${link.github.owner}/${link.github.repo}` : link.cloneUrl}${path ? ` (${path})` : ''}`, { title: name, text: '' });
+      committed = true;
+    } catch {
+      /* no name and email for commits yet: the files stay uncommitted */
+    }
+  }
+  return { folder: deps.addFolder(await realpath(dest)), mode, skipped, committed };
+}
+
+// ── Create on GitHub ───────────────────────────────────────────────────────
+async function publishToGithub(deps: GitDeps, ctx: Ctx, a: Record<string, unknown>, network: RunOptions) {
+  const typedName = typeof a.name === 'string' ? a.name.trim() : '';
+  const badName = () => new GitError('Use letters, numbers, ".", "-" and "_" for the repository name (up to 100 characters).', 'invalid');
+  // with a folder picked here, an empty name means the folder's name
+  if (!(typedName === '' && a.pick === true) && !isGithubRepoName(typedName)) throw badName();
+  const owner = typeof a.owner === 'string' && a.owner ? a.owner : null;
+  if (owner !== null && !isGithubOwner(owner)) throw new GitError('That isn’t a GitHub account or organization.', 'invalid');
+  const description = typeof a.description === 'string' ? a.description.replace(/[\r\n]+/g, ' ').trim().slice(0, 350) : '';
+  if (!(await gh.loadToken())) throw new GitError('Sign in to GitHub first.', 'auth');
+
+  let dir: string;
+  const picked = a.pick === true;
+  if (picked) {
+    const w = deps.window();
+    const pick = await (w ? dialog.showOpenDialog(w, { title: 'Which folder should go on GitHub?', buttonLabel: 'Choose folder', properties: ['openDirectory', 'createDirectory'] }) : null);
+    if (!pick || pick.canceled || !pick.filePaths[0]) return { cancelled: true };
+    dir = await realpath(pick.filePaths[0]);
+  } else dir = await contextDir(deps, ctx);
+
+  const name = typedName || safeFolderName(basename(dir), '');
+  if (!isGithubRepoName(name)) throw badName();
+
+  let repo = await findRepo(dir);
+  if (repo && picked && repo.prefix) {
+    throw new GitError(`${basename(dir)} is inside the Git repository ${basename(repo.root)}. Choose that repository’s top folder, or a folder that isn’t in a repository.`, 'invalid');
+  }
+  let initialized = false;
+  if (!repo) {
+    await initRepo(dir, 'main');
+    repo = await findRepo(dir);
+    if (!repo) throw new GitError('The folder couldn’t be made into a Git repository.', 'failed');
+    initialized = true;
+  }
+  const root = repo.root;
+
+  const remotes = parseRemotes((await runGit(root, ['remote', '-v'])).stdout);
+  const remoteName = ['origin', 'github'].find((n) => !remotes.some((r) => r.name === n));
+  if (!remoteName) throw new GitError('This repository already has remotes called origin and github. Remove one under Remotes first.', 'invalid');
+
+  // a first commit, when there is none yet
+  let identitySet = false;
+  let committed = false;
+  const head = await runGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { okCodes: [1, 128] });
+  if (head.code !== 0) {
+    identitySet = await ensureIdentity(root);
+    const message = typeof a.message === 'string' && a.message.trim() ? a.message.trim().slice(0, 5000) : 'Initial commit';
+    await firstCommit(root, message, { title: name, text: description });
+    committed = true;
+  }
+
+  const created = await gh.createRepo({ owner, name, description, private: a.private !== false });
+  await runGit(root, ['remote', 'add', '--', remoteName, created.cloneUrl]);
+  try {
+    await OPS.push({ repo, network }, { remote: remoteName });
+  } catch (err) {
+    throw new GitError(`${created.fullName} was created on GitHub and added as the remote “${remoteName}”, but pushing to it failed:\n${errText(err)}`, err instanceof GitError ? err.code : 'failed');
+  }
+  const uncommitted = (await runGit(root, ['status', '--porcelain', '--untracked-files=normal'])).stdout.trim() !== '';
+  return {
+    url: created.htmlUrl,
+    fullName: created.fullName,
+    remote: remoteName,
+    initialized,
+    committed,
+    identitySet,
+    uncommitted,
+    folder: picked ? deps.addFolder(root) : null,
+    changed: true,
+  };
+}
+
 // ── requests ───────────────────────────────────────────────────────────────
 async function handle(deps: GitDeps, ctx: Ctx, op: string, a: Record<string, unknown>, opId: string | null) {
   const ctrl = new AbortController();
@@ -173,19 +355,8 @@ async function handle(deps: GitDeps, ctx: Ctx, op: string, a: Record<string, unk
         await initRepo(dir, typeof a.branch === 'string' ? a.branch : 'main');
         return { changed: false };
       }
-      case 'clone': {
-        if (!isRemoteUrl(a.url)) throw new GitError('That isn’t a repository URL. Use https://…, git@host:owner/repo.git or ssh://…', 'invalid');
-        const w = deps.window();
-        const pick = await (w ? dialog.showOpenDialog(w, { title: 'Clone into which folder?', buttonLabel: 'Clone here', properties: ['openDirectory', 'createDirectory'] }) : null);
-        if (!pick || pick.canceled || !pick.filePaths[0]) return { cancelled: true };
-        const name = typeof a.folderName === 'string' && a.folderName.trim() ? a.folderName.trim() : cloneFolderName(a.url);
-        const dest = await cloneRepo(await realpath(pick.filePaths[0]), a.url, name, {
-          ...(await network()),
-          branch: typeof a.branch === 'string' && a.branch ? a.branch : undefined,
-          depth: Number(a.depth) || undefined,
-        });
-        return { folder: deps.addFolder(await realpath(dest)) };
-      }
+      case 'clone':
+        return await cloneOrCopy(deps, a, await network(), ctrl.signal, progressTarget(deps, opId));
       case 'openFile': {
         const repo = await repoFor(deps, ctx);
         if (!isRepoPath(a.path)) throw new GitError('That isn’t a file in the repository.', 'invalid');
@@ -241,58 +412,38 @@ async function handle(deps: GitDeps, ctx: Ctx, op: string, a: Record<string, unk
         return { output: await runCustom(repo.root, args, await network()), changed: true };
       }
       // ── GitHub ──
-      case 'githubStatus': {
-        const token = await loadGithub();
-        return { connected: !!token, login: githubLogin, secure: safeStorage.isEncryptionAvailable() };
-      }
+      case 'githubStatus':
+        return await gh.githubStatus();
       case 'githubConnect': {
-        const token = typeof a.token === 'string' ? a.token.trim() : '';
-        if (!/^(gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255})$/.test(token)) {
-          throw new GitError('That doesn’t look like a GitHub token. It starts with ghp_ or github_pat_.', 'invalid');
-        }
-        if (!safeStorage.isEncryptionAvailable()) throw new GitError('This computer can’t store the token securely, so it wasn’t saved.', 'failed');
-        const user = await github<{ login: string }>('/user', { token });
-        await mkdir(dirname(githubFile()), { recursive: true });
-        await writeFile(githubFile(), JSON.stringify({ token: safeStorage.encryptString(token).toString('base64'), login: user.login }), { mode: 0o600 });
-        githubToken = token;
-        githubLogin = user.login;
+        const user = await gh.connectWithToken(a.token);
         return { connected: true, login: user.login };
       }
-      case 'githubDisconnect': {
-        await writeFile(githubFile(), '{}', { mode: 0o600 }).catch(() => undefined);
-        githubToken = null;
-        githubLogin = null;
+      case 'githubSignInStart':
+        return await gh.signInStart();
+      case 'githubSignInWait': {
+        const user = await gh.signInWait(ctrl.signal);
+        return { connected: true, login: user.login };
+      }
+      case 'githubDisconnect':
+        await gh.disconnect();
         return { connected: false };
-      }
-      case 'githubRepos': {
-        const list = await github<{ full_name: string; clone_url: string; private: boolean; description: string | null; updated_at: string; default_branch: string }[]>(
-          '/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member',
-        );
-        return list.map((r) => ({ fullName: r.full_name, cloneUrl: r.clone_url, private: r.private, description: r.description ?? '', updatedAt: r.updated_at, defaultBranch: r.default_branch }));
-      }
+      case 'githubRepos':
+        return await gh.listRepos();
+      case 'githubOwners':
+        return await gh.listOwners();
+      case 'githubCreate':
+        return await publishToGithub(deps, ctx, a, await network());
       case 'githubOpen': {
         // the repository's page, its compare page (pull request) or a commit, in the browser
         const repo = await repoFor(deps, ctx);
         const remotes = parseRemotes((await runGit(repo.root, ['remote', '-v'])).stdout);
-        const gh = remotes.map((r) => parseGithubRemote(r.fetchUrl)).find(Boolean);
-        if (!gh) throw new GitError('This repository has no GitHub remote.', 'invalid');
-        let target = `https://github.com/${gh.owner}/${gh.repo}`;
+        const remote = remotes.map((r) => parseGithubRemote(r.fetchUrl)).find(Boolean);
+        if (!remote) throw new GitError('This repository has no GitHub remote.', 'invalid');
+        let target = `https://github.com/${remote.owner}/${remote.repo}`;
         if (a.page === 'pull' && isRefName(a.branch)) target += `/compare/${encodeURIComponent(a.branch).replace(/%2F/g, '/')}?expand=1`;
         else if (a.page === 'commit' && typeof a.commit === 'string' && /^[0-9a-f]{7,64}$/i.test(a.commit)) target += `/commit/${a.commit}`;
         await shell.openExternal(target);
         return null;
-      }
-      case 'githubPublish': {
-        // create a repository on GitHub, add it as origin and push the current branch
-        const repo = await repoFor(deps, ctx);
-        const name = typeof a.name === 'string' ? a.name.trim() : '';
-        if (!/^[A-Za-z0-9._-]{1,100}$/.test(name)) throw new GitError('Use letters, numbers, ".", "-" and "_" for the repository name.', 'invalid');
-        const remotes = parseRemotes((await runGit(repo.root, ['remote', '-v'])).stdout);
-        if (remotes.some((r) => r.name === 'origin')) throw new GitError('This repository already has a remote called origin.', 'invalid');
-        const created = await github<{ clone_url: string; html_url: string }>('/user/repos', { method: 'POST', body: { name, private: a.private !== false, description: typeof a.description === 'string' ? a.description.slice(0, 300) : undefined } });
-        await runGit(repo.root, ['remote', 'add', 'origin', created.clone_url]);
-        await OPS.push({ repo, network: await network() }, {});
-        return { url: created.html_url };
       }
     }
     const fn = OPS[op];

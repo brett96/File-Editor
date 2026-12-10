@@ -50,7 +50,7 @@ export const ctxKey = (ctx: GitContext) => ('folder' in ctx ? `d:${ctx.folder}` 
 
 let opSeq = 0;
 /** Read-only calls that run every few seconds: kept out of the output log. */
-const QUIET = new Set(['info', 'status', 'branches', 'remotes', 'stashes', 'tags', 'worktrees', 'log', 'diff', 'commitFiles', 'stashFiles', 'identity', 'githubStatus', 'githubRepos']);
+const QUIET = new Set(['info', 'status', 'branches', 'remotes', 'stashes', 'tags', 'worktrees', 'log', 'diff', 'commitFiles', 'stashFiles', 'identity', 'githubStatus', 'githubRepos', 'githubOwners']);
 
 /**
  * Runs one git action. `onProgress` gets git's progress lines (clone, fetch, push…), and

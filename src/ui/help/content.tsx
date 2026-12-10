@@ -152,7 +152,7 @@ export const SECTIONS: GuideSection[] = [
     group: 'Getting started',
     title: 'Git and GitHub',
     desktop: true,
-    keywords: 'git github version control commit push pull fetch branch merge rebase stash tag worktree clone remote diff stage repository source control pull request',
+    keywords: 'git github version control commit push pull fetch branch merge rebase stash tag worktree clone copy download zip publish create repository sign in login remote diff stage source control pull request private public organization',
     body: (
       <>
         <p>
@@ -163,7 +163,10 @@ export const SECTIONS: GuideSection[] = [
         <ul>
           <li>In an opened folder, switch the list on the left from <Ui>Files</Ui> to <Ui>Git</Ui>.</li>
           <li>In a file opened on its own, click the <Ui>Git</Ui> button (it shows the branch) at the bottom left of the status bar.</li>
-          <li>To get a repository, use <Ui>Open ▸ Clone repository…</Ui>, or <Ui>Initialize repository</Ui> in a folder that isn’t one yet.</li>
+          <li>
+            To get a repository, use <Ui>Open ▸ Clone or download repository…</Ui>, or <Ui>Initialize repository</Ui> in a folder that isn’t
+            one yet. To put a folder on GitHub, use <Ui>Open ▸ Publish folder to GitHub…</Ui>.
+          </li>
         </ul>
         <h3>Changes and commits</h3>
         <ul>
@@ -186,16 +189,53 @@ export const SECTIONS: GuideSection[] = [
             [<Ui>Your name & email…</Ui>, <>The author recorded on your commits.</>],
           ]}
         />
-        <h3>GitHub</h3>
+        <h3>Clone, copy or download from a link</h3>
         <p>
-          <Ui>⋯ ▸ GitHub…</Ui> connects your account with a personal access token (the page links to GitHub to create one). Then you can clone
-          your repositories from a list, push and pull without signing in again, publish a local repository to GitHub, and open the repository
-          or a pull request for the current branch in your browser. Without a token, git uses your usual sign-in (Git Credential Manager or SSH
-          keys).
+          <Ui>Open ▸ Clone or download repository…</Ui> (also in the Git panel’s <Ui>⋯</Ui> menu) takes any link to a repository: a GitHub page
+          (<code>github.com/owner/repo</code>, or just <code>owner/repo</code>), a link to a branch or a folder in it (
+          <code>…/tree/main/docs</code>), a commit or release, a GitLab or Bitbucket page, an SSH address (<code>git@github.com:owner/repo.git</code>)
+          or a whole <code>git clone …</code> command. Then pick what you want:
         </p>
+        <Defs
+          rows={[
+            [<Ui>Clone</Ui>, <>A Git repository with its history, ready to commit, pull and push. <Ui>Latest commit only</Ui> makes a quick, shallow clone of a large repository.</>],
+            [
+              <Ui>Copy files</Ui>,
+              <>
+                Just the files, without history. From a link to a folder, it can copy only that folder. For GitHub repositories this works even without
+                git installed. <Ui>Start a new Git repository with the files</Ui> makes the copy your own repository (like a template).
+              </>,
+            ],
+            [<Ui>Download .zip</Ui>, <>Saves a GitHub repository as a zip archive.</>],
+          ]}
+        />
+        <p>
+          A branch, tag or commit in the link is used automatically; type another under <Ui>Branch, tag or commit</Ui>. You choose where the
+          folder goes, and it opens when it’s ready. Private repositories need you to be signed in to GitHub (or git’s own sign-in for other hosts).
+        </p>
+        <h3>Sign in with GitHub</h3>
+        <p>
+          <Ui>⋯ ▸ GitHub account…</Ui> (or any GitHub dialog) has <Ui>Sign in with GitHub</Ui>: your browser opens github.com with a short code
+          already on your clipboard; paste it, approve Editor, and you’re signed in. You can instead paste a personal access token. Signed in, you
+          can see and clone your repositories (yours and your organizations’), push and pull without typing a password, create repositories, and
+          open the repository or a pull request for the current branch in your browser. Without signing in, git uses your usual sign-in (Git
+          Credential Manager or SSH keys). <Ui>Sign out</Ui> removes the sign-in from this computer.
+        </p>
+        <h3>Create a repository on GitHub from a folder</h3>
+        <p>
+          In the <Ui>GitHub</Ui> tab of the Git window (<Ui>⋯ ▸ Publish to GitHub…</Ui>, or <Ui>Publish to GitHub…</Ui> in a folder that isn’t a
+          repository yet), or with <Ui>Open ▸ Publish folder to GitHub…</Ui> for any folder: choose the owner (you or one of your organizations), a
+          name, an optional description and <Ui>Private</Ui> or <Ui>Public</Ui>, then <Ui>Create and upload</Ui>.
+        </p>
+        <ul>
+          <li>A folder that isn’t a Git repository becomes one, and everything in it except what its <code>.gitignore</code> lists is committed and uploaded. An empty folder gets a README.</li>
+          <li>A repository that already has commits uploads its current branch; changes you haven’t committed stay on your computer.</li>
+          <li>If you haven’t set a name and email for commits, the first commit uses your GitHub name and GitHub’s private no-reply email.</li>
+          <li>The new repository becomes the <code>origin</code> remote (or <code>github</code>, if <code>origin</code> is already taken).</li>
+        </ul>
         <Note>
-          Pushing, pulling and cloning talk to the remote you chose; nothing else leaves your computer. The token is encrypted with your
-          system’s keychain and only sent to github.com.
+          Pushing, pulling, cloning and downloading talk to the remote you chose; nothing else leaves your computer. The GitHub sign-in is
+          encrypted with your system’s keychain and only sent to github.com.
         </Note>
       </>
     ),
