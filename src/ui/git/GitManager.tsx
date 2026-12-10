@@ -4,11 +4,12 @@
  * the commit identity. One window with a tab per area.
  */
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, Copy, ExternalLink, GitBranch, RefreshCw } from 'lucide-react';
+import { Check, CloudDownload, Copy, ExternalLink, GitBranch, RefreshCw } from 'lucide-react';
 import type { GitBranch as Branch, GitCommit, GitRemote, GitStash, GitStatus, GitTag } from '../../core/git/parse';
 import { Modal, cx } from '../components';
 import { DiffModal } from './GitPanel';
 import { GitCallError, git, gitLog, onGitLog, timeAgo, type GitContext } from './git-client';
+import { CloneDialog, CreateRepoForm, GitHubSignIn, useGithubStatus } from './GitHubDialogs';
 
 export type ManagerTab = 'branches' | 'remotes' | 'stashes' | 'tags' | 'worktrees' | 'history' | 'github' | 'command' | 'output' | 'settings';
 
@@ -36,6 +37,9 @@ interface Props {
   isRepo: boolean;
   status: GitStatus | null;
   onRefresh: () => void;
+  /** the repository's folder name, and the opened folder's (for Create on GitHub) */
+  repoName?: string;
+  folderName?: string;
 }
 
 /** Shared by the tabs: run an action, report, reload. */
@@ -629,63 +633,50 @@ function Worktrees({ ctx, toast, onRefresh, onOpenFolder, onClose }: Props) {
 interface GhRepo {
   fullName: string;
   cloneUrl: string;
+  htmlUrl: string;
   private: boolean;
+  fork: boolean;
+  archived: boolean;
   description: string;
   updatedAt: string;
 }
 
-function GitHub({ ctx, toast, onOpenFolder, onClose, isRepo, status, onRefresh }: Props) {
-  const [state, setState] = useState<{ connected: boolean; login: string | null; secure?: boolean } | null>(null);
-  const [token, setToken] = useState('');
+function GitHub({ ctx, toast, onOpenFolder, onClose, isRepo, status, onRefresh, repoName, folderName }: Props) {
+  const [state, load] = useGithubStatus();
   const [repos, setRepos] = useState<GhRepo[] | null>(null);
   const [filter, setFilter] = useState('');
-  const [publish, setPublish] = useState({ name: '', private: true });
+  const [clone, setClone] = useState<{ url: string; mode?: 'clone' | 'copy' | 'zip' } | null>(null);
   const { busy, progress, act } = useAction(ctx, toast, onRefresh);
-  const load = useCallback(() => {
-    git<{ connected: boolean; login: string | null; secure: boolean }>(ctx, 'githubStatus').then(setState, () => setState({ connected: false, login: null }));
-  }, [ctx]);
-  useEffect(load, [load]);
   useEffect(() => {
-    if (state?.connected) git<GhRepo[]>(ctx, 'githubRepos').then(setRepos, (e) => (toast(e instanceof Error ? e.message : 'Couldn’t list repositories.'), setRepos([])));
-  }, [ctx, state?.connected, toast]);
+    if (state?.connected) git<GhRepo[]>(null, 'githubRepos').then(setRepos, (e) => (toast(e instanceof Error ? e.message : 'Couldn’t list repositories.'), setRepos([])));
+  }, [state?.connected, toast]);
+
+  const cloneEl = clone && (
+    <CloneDialog
+      initialUrl={clone.url}
+      initialMode={clone.mode}
+      toast={toast}
+      onClose={() => setClone(null)}
+      onOpenFolder={(f) => {
+        onOpenFolder(f);
+        onClose();
+      }}
+    />
+  );
+  const cloneByLink = (
+    <B onClick={() => setClone({ url: '' })}>
+      <CloudDownload size={12} /> Clone or download by link…
+    </B>
+  );
 
   if (!state) return <p className="git-note"><span className="spinner" /></p>;
   if (!state.connected) {
     return (
-      <div className="git-github">
-        <p>
-          Connect your GitHub account to clone your repositories, push and pull without signing in again, publish a repository and open pull
-          requests. Create a <strong>personal access token</strong> with the <code>repo</code> scope (or a fine-grained token with <em>Contents</em>{' '}
-          read & write), then paste it here.
-        </p>
-        <p>
-          <a href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=File%20Editor" target="_blank" rel="noopener noreferrer">
-            Create a token on GitHub <ExternalLink size={12} />
-          </a>
-        </p>
-        <form
-          className="git-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const res = await act<{ login: string }>('Connecting…', 'githubConnect', { token });
-            if (res) {
-              setToken('');
-              toast(`Connected as ${res.login}.`, 'info');
-              load();
-            }
-          }}
-        >
-          <input className="input" type="password" autoComplete="off" placeholder="ghp_… or github_pat_…" value={token} onChange={(e) => setToken(e.target.value)} />
-          <button type="submit" className="btn btn-primary btn-sm" disabled={!!busy || !token.trim()}>
-            Connect
-          </button>
-        </form>
-        <Busy busy={busy} />
-        <p className="git-note">
-          The token is encrypted with your system’s keychain and used only to talk to github.com. Without it, git uses your usual sign-in (Git
-          Credential Manager, SSH keys).
-        </p>
-      </div>
+      <>
+        <GitHubSignIn status={state} toast={toast} onConnected={load} />
+        <div className="git-form">{cloneByLink}</div>
+        {cloneEl}
+      </>
     );
   }
   const q = filter.trim().toLowerCase();
@@ -693,62 +684,78 @@ function GitHub({ ctx, toast, onOpenFolder, onClose, isRepo, status, onRefresh }
     <div className="git-github">
       <div className="git-form">
         <span>
-          <Check size={14} /> Connected as <strong>{state.login}</strong>
+          <Check size={14} /> Signed in as <strong>{state.login}</strong>
+          {state.method === 'token' && <span className="git-row-meta"> (access token)</span>}
         </span>
         <span className="spacer" />
         {isRepo && <B onClick={() => void act('Opening…', 'githubOpen', {})}><ExternalLink size={12} /> Open on GitHub</B>}
         {isRepo && status?.branch && <B onClick={() => void act('Opening…', 'githubOpen', { page: 'pull', branch: status.branch })}>Create pull request</B>}
-        <B danger onClick={() => window.confirm('Disconnect GitHub? The token is removed from this computer.') && void act('Disconnecting…', 'githubDisconnect', {}, 'GitHub disconnected.').then(load)}>
-          Disconnect
-        </B>
-      </div>
-      {isRepo && (
-        <form
-          className="git-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const res = await act<{ url: string }>('Publishing…', 'githubPublish', { name: publish.name.trim(), private: publish.private });
-            if (res) toast(`Published to ${res.url}.`, 'info');
+        <B
+          danger
+          onClick={() => {
+            if (!window.confirm('Sign out of GitHub? The sign-in is removed from this computer.')) return;
+            void act('Signing out…', 'githubDisconnect', {}, 'Signed out of GitHub.').then(load);
           }}
         >
-          <span className="git-form-label">Publish this repository:</span>
-          <input className="input" placeholder="repository-name" value={publish.name} onChange={(e) => setPublish({ ...publish, name: e.target.value })} />
-          <label className="git-check">
-            <input type="checkbox" checked={publish.private} onChange={(e) => setPublish({ ...publish, private: e.target.checked })} /> Private
-          </label>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={!!busy || !publish.name.trim()}>
-            Publish
-          </button>
-        </form>
+          Sign out
+        </B>
+      </div>
+      {state.method === 'oauth' && state.clientId && (
+        <p className="git-note">
+          To take back Editor’s access entirely, revoke it in{' '}
+          <a href={`https://github.com/settings/connections/applications/${state.clientId}`} target="_blank" rel="noopener noreferrer">
+            your GitHub settings <ExternalLink size={11} />
+          </a>
+          .
+        </p>
       )}
       <Busy busy={busy} progress={progress} />
+      <CreateRepoForm
+        ctx={ctx}
+        source={isRepo ? <>the repository <strong>{repoName ?? folderName}</strong></> : <>the folder <strong>{folderName}</strong></>}
+        defaultName={(isRepo ? repoName : folderName) ?? ''}
+        isRepo={isRepo}
+        toast={toast}
+        onDone={() => {
+          onRefresh();
+          git<GhRepo[]>(null, 'githubRepos').then(setRepos, () => undefined);
+        }}
+      />
       <div className="git-form">
         <span className="git-form-label">Your repositories</span>
         <input className="input" placeholder="Find…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        {cloneByLink}
       </div>
       <ul className="git-rows">
         {!repos && <li className="git-note"><span className="spinner" /></li>}
+        {repos && !repos.length && <li className="git-note">No repositories yet.</li>}
         {repos
-          ?.filter((r) => !q || r.fullName.toLowerCase().includes(q))
-          .slice(0, 100)
+          ?.filter((r) => !q || r.fullName.toLowerCase().includes(q) || r.description.toLowerCase().includes(q))
+          .slice(0, 200)
           .map((r) => (
-            <Row key={r.fullName} title={<>{r.fullName} {r.private && <span className="git-pill">private</span>}</>} meta={`${r.description || 'No description'} · updated ${timeAgo(r.updatedAt)}`}>
-              <B
-                disabled={!!busy}
-                onClick={async () => {
-                  const res = await act<{ folder?: { id: string; name: string }; cancelled?: boolean }>('Cloning…', 'clone', { url: r.cloneUrl });
-                  if (res?.folder) {
-                    toast(`Cloned ${r.fullName}.`, 'info');
-                    onOpenFolder(res.folder);
-                    onClose();
-                  }
-                }}
-              >
+            <Row
+              key={r.fullName}
+              title={
+                <>
+                  {r.fullName} {r.private && <span className="git-pill">private</span>} {r.fork && <span className="git-pill">fork</span>}{' '}
+                  {r.archived && <span className="git-pill">archived</span>}
+                </>
+              }
+              meta={`${r.description || 'No description'} · updated ${timeAgo(r.updatedAt)}`}
+            >
+              <B disabled={!!busy} onClick={() => setClone({ url: r.htmlUrl, mode: 'clone' })}>
                 Clone…
               </B>
+              <B disabled={!!busy} onClick={() => setClone({ url: r.htmlUrl, mode: 'copy' })} title="Copy the files without history, or download a .zip">
+                Download…
+              </B>
+              <a className="btn btn-sm git-outline" href={r.htmlUrl} target="_blank" rel="noopener noreferrer" title="Open on GitHub">
+                <ExternalLink size={12} />
+              </a>
             </Row>
           ))}
       </ul>
+      {cloneEl}
     </div>
   );
 }

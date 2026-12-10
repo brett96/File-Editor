@@ -235,11 +235,13 @@ The development server has no CSP and uses a sandboxed `srcdoc` frame.
 
 | Piece | File | Notes |
 |---|---|---|
-| Parsing and checks | `core/git/parse.ts` | Porcelain v2 status, refs, log, stashes, tags, remotes, worktrees and unified diffs from NUL-separated output; ref / remote / URL / path validators; the "Run git command" tokenizer (no shell). |
+| Parsing and checks | `core/git/parse.ts` | Porcelain v2 status, refs, log, stashes, tags, remotes, worktrees and unified diffs from NUL-separated output; ref / remote / URL / path validators; repository links (`parseRepoLink`); the "Run git command" tokenizer (no shell). |
 | Running git | `electron/git-runner.ts` | Spawns git with safe `-c` settings, no terminal prompts, literal pathspecs, timeouts, cancellation and progress lines; every action builds its own argument list. Tested against real repositories (`tests/git.test.ts`). |
-| Bridge | `electron/git.ts` | Resolves the repository from a folder id or file token, dialogs for clone / worktree folders and for confirming typed commands, the GitHub token (keychain-encrypted) and API calls. |
+| Bridge | `electron/git.ts` | Resolves the repository from a folder id or file token, dialogs for clone / worktree folders and for confirming typed commands; clone / copy files / download .zip from any link; create on GitHub from a folder (init, first commit, create, push). |
+| GitHub | `electron/github.ts`, `electron/zip-extract.ts` | Sign in with GitHub (OAuth device flow) or a token, kept keychain-encrypted; API calls (repositories, organizations, create), archive downloads and safe unpacking. Tested with Electron and the API mocked (`tests/git-github-flow.test.ts`, `tests/git-links.test.ts`). |
 | Panel | `ui/git/GitPanel.tsx` | Changes (conflicts / staged / changes), diff, commit, sync, branch picker, the ⋯ menu. The same component is the folder sidebar's Git view and the single-file popup. |
 | Window | `ui/git/GitManager.tsx` | Branches, history, remotes, stashes, tags, worktrees, GitHub, command, output, identity. |
+| GitHub dialogs | `ui/git/GitHubDialogs.tsx` | Sign-in, Create a repository on GitHub, Publish folder to GitHub, Clone or download a repository. |
 
 Actions that change the working tree announce it (`fe:git-changed`), and clean code tabs re-read
 their file; saves announce themselves (`fe:saved`) so the panel refreshes.

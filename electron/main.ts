@@ -479,6 +479,8 @@ function buildMenu() {
         { label: 'New Drawing', click: () => send('new-drawing') },
         { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
         { label: 'Open Folder…', accelerator: 'CmdOrCtrl+Shift+O', click: () => send('open-folder') },
+        { label: 'Clone or Download Repository…', click: () => send('git-clone') },
+        { label: 'Publish Folder to GitHub…', click: () => send('git-publish') },
         {
           label: 'Open Recent',
           submenu: recents.length

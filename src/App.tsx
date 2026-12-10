@@ -76,6 +76,7 @@ import { LicenseDialog } from './ui/license/LicenseDialog';
 import { AgentPanel } from './ui/agent/AgentPanel';
 import { GitPanel } from './ui/git/GitPanel';
 import { git as runGitOp, gitAvailable, type GitContext } from './ui/git/git-client';
+import { CloneDialog, PublishDialog } from './ui/git/GitHubDialogs';
 import { codeEditorForTab, onCodeEditorsChange, registerCodeEditor } from './ui/agent/editors';
 import { documentAccess } from './ui/rich/agent-doc';
 import type { AgentWorkspace } from './ui/agent/tools';
@@ -3119,6 +3120,7 @@ export default function App() {
     );
   };
   const [cloneOpen, setCloneOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
 
   // ── the coding agent (licensed desktop copies; see src/ui/agent) ─────────
   const [agentOpen, setAgentOpen] = useState(false);
@@ -3347,6 +3349,8 @@ export default function App() {
       else if (cmd === 'new-presentation') s.newPresentation();
       else if (cmd === 'open') void s.pickAndOpen();
       else if (cmd === 'open-folder') void s.openFolder();
+      else if (cmd === 'git-clone' && gitAvailable()) setCloneOpen(true);
+      else if (cmd === 'git-publish' && gitAvailable()) setPublishOpen(true);
       else if (cmd === 'license') setLicenseOpen(true);
       else if (cmd === 'agent') s.toggleAgent();
       else if (cmd === 'toggle-autosave') setAutoSave((v) => !v);
@@ -3460,7 +3464,8 @@ export default function App() {
               <div className="format-menu" role="menu" aria-label="Open">
                 <MenuItem hint="Ctrl+O" onClick={() => { close(); void pickAndOpen(); }}>Open files…</MenuItem>
                 <MenuItem hint="Ctrl+Shift+O" onClick={() => { close(); void openFolder(); }}>Open folder…</MenuItem>
-                {gitAvailable() && <MenuItem hint="Git" onClick={() => { close(); setCloneOpen(true); }}>Clone repository…</MenuItem>}
+                {gitAvailable() && <MenuItem hint="Git" onClick={() => { close(); setCloneOpen(true); }}>Clone or download repository…</MenuItem>}
+                {gitAvailable() && <MenuItem hint="GitHub" onClick={() => { close(); setPublishOpen(true); }}>Publish folder to GitHub…</MenuItem>}
               </div>
             )}
           </Popover>
@@ -3743,26 +3748,8 @@ export default function App() {
           </div>
         ))}
       </div>
-      {cloneOpen && (
-        <PromptModal
-          title="Clone a repository"
-          label="Repository URL"
-          placeholder="https://github.com/owner/repo.git"
-          confirmLabel="Choose folder…"
-          onClose={() => setCloneOpen(false)}
-          onSubmit={async (url) => {
-            setCloneOpen(false);
-            if (!url) return;
-            toast('Cloning… (pick where to put it)', 'info');
-            try {
-              const res = await runGitOp<{ folder?: { id: string; name: string } }>(null, 'clone', { url });
-              if (res.folder) openGitFolder(res.folder);
-            } catch (err) {
-              toast(err instanceof Error ? err.message : 'The repository couldn’t be cloned.');
-            }
-          }}
-        />
-      )}
+      {cloneOpen && <CloneDialog toast={toast} onClose={() => setCloneOpen(false)} onOpenFolder={openGitFolder} />}
+      {publishOpen && <PublishDialog toast={toast} onClose={() => setPublishOpen(false)} onOpenFolder={openGitFolder} />}
       {licenseOpen && host.kind === 'desktop' && (
         <LicenseDialog
           onClose={() => {

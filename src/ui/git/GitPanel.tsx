@@ -26,12 +26,14 @@ import {
   Plus,
   RefreshCw,
   Undo2,
+  CloudUpload,
   X,
 } from 'lucide-react';
 import type { GitBranch as Branch, GitDiffLine, GitFileChange, GitStatus } from '../../core/git/parse';
 import { MenuItem, Modal, Popover, PromptModal, cx } from '../components';
 import { GitManager, type ManagerTab } from './GitManager';
 import { STATUS_LABEL, ctxKey, git, GitCallError, type GitContext } from './git-client';
+import { CloneDialog } from './GitHubDialogs';
 
 interface RepoInfo {
   isRepo: boolean;
@@ -70,7 +72,8 @@ export function GitPanel({ ctx, variant, active, toast, onOpenFile, onOpenFolder
   const [message, setMessage] = useState('');
   const [manager, setManager] = useState<ManagerTab | null>(null);
   const [diff, setDiff] = useState<GitFileChange & { staged: boolean } | null>(null);
-  const [prompt, setPrompt] = useState<null | { kind: 'branch' | 'stash' | 'clone' }>(null);
+  const [prompt, setPrompt] = useState<null | { kind: 'branch' | 'stash' }>(null);
+  const [cloneOpen, setCloneOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const key = ctxKey(ctx);
   const ctxRef = useRef(ctx);
@@ -204,24 +207,21 @@ export function GitPanel({ ctx, variant, active, toast, onOpenFile, onOpenFolder
   }
 
   const managerEl = manager && (
-    <GitManager ctx={ctx} tab={manager} onTab={setManager} onClose={() => setManager(null)} toast={toast} onOpenFolder={onOpenFolder} isRepo={info.isRepo} status={status} onRefresh={refresh} />
+    <GitManager ctx={ctx} tab={manager} onTab={setManager} onClose={() => setManager(null)} toast={toast} onOpenFolder={onOpenFolder} isRepo={info.isRepo} status={status} onRefresh={refresh} repoName={info.name} folderName={info.folderName} />
   );
+  const cloneEl = cloneOpen && <CloneDialog toast={toast} onClose={() => setCloneOpen(false)} onOpenFolder={onOpenFolder} />;
   const promptEl = prompt && (
     <PromptModal
-      title={prompt.kind === 'branch' ? 'New branch' : prompt.kind === 'stash' ? 'Stash changes' : 'Clone a repository'}
-      label={prompt.kind === 'branch' ? 'Branch name (from the current commit)' : prompt.kind === 'stash' ? 'Message (optional)' : 'Repository URL'}
-      placeholder={prompt.kind === 'clone' ? 'https://github.com/owner/repo.git' : prompt.kind === 'branch' ? 'feature/my-change' : ''}
-      confirmLabel={prompt.kind === 'branch' ? 'Create and switch' : prompt.kind === 'stash' ? 'Stash' : 'Choose folder…'}
+      title={prompt.kind === 'branch' ? 'New branch' : 'Stash changes'}
+      label={prompt.kind === 'branch' ? 'Branch name (from the current commit)' : 'Message (optional)'}
+      placeholder={prompt.kind === 'branch' ? 'feature/my-change' : ''}
+      confirmLabel={prompt.kind === 'branch' ? 'Create and switch' : 'Stash'}
       onClose={() => setPrompt(null)}
       onSubmit={async (v) => {
         const kind = prompt.kind;
         setPrompt(null);
         if (kind === 'branch' && v) await run('Creating branch…', 'createBranch', { name: v }, `Switched to the new branch ${v}.`);
         if (kind === 'stash') await run('Stashing…', 'stash', { message: v }, 'Changes stashed.');
-        if (kind === 'clone' && v) {
-          const res = await run<{ folder?: { id: string; name: string }; cancelled?: boolean }>('Cloning…', 'clone', { url: v });
-          if (res?.folder) onOpenFolder(res.folder);
-        }
       }}
     />
   );
@@ -238,16 +238,17 @@ export function GitPanel({ ctx, variant, active, toast, onOpenFile, onOpenFolder
           <button type="button" className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => void run('Initializing…', 'init', {}, 'Repository created.')}>
             Initialize repository
           </button>
-          <button type="button" className="btn btn-sm git-outline" disabled={!!busy} onClick={() => setPrompt({ kind: 'clone' })}>
-            <CloudDownload size={14} /> Clone a repository…
+          <button type="button" className="btn btn-sm git-outline" disabled={!!busy} onClick={() => setManager('github')}>
+            <CloudUpload size={14} /> Publish to GitHub…
           </button>
-          <button type="button" className="btn btn-sm git-outline" onClick={() => setManager('github')}>
-            GitHub account…
+          <button type="button" className="btn btn-sm git-outline" disabled={!!busy} onClick={() => setCloneOpen(true)}>
+            <CloudDownload size={14} /> Clone or download a repository…
           </button>
           {busy && <p className="git-busy"><span className="spinner" /> {busy} {progress}</p>}
         </div>
         {managerEl}
         {promptEl}
+        {cloneEl}
       </div>
     );
   }
@@ -359,11 +360,12 @@ export function GitPanel({ ctx, variant, active, toast, onOpenFile, onOpenFolder
             {item('Remotes…', () => setManager('remotes'))}
             {item('Worktrees…', () => setManager('worktrees'))}
             {sep('s6')}
-            {item('GitHub…', () => setManager('github'))}
+            {item('GitHub account…', () => setManager('github'))}
+            {item('Publish to GitHub…', () => setManager('github'))}
             {item('Open on GitHub', () => void run('Opening…', 'githubOpen', {}))}
             {item('Create pull request', () => void run('Opening…', 'githubOpen', { page: 'pull', branch: s?.branch }), undefined, !s?.branch)}
             {sep('s7')}
-            {item('Clone a repository…', () => setPrompt({ kind: 'clone' }))}
+            {item('Clone or download a repository…', () => setCloneOpen(true))}
             {item('Run git command…', () => setManager('command'))}
             {item('Output', () => setManager('output'))}
             {item('Your name & email…', () => setManager('settings'))}
@@ -500,6 +502,7 @@ export function GitPanel({ ctx, variant, active, toast, onOpenFile, onOpenFolder
       {diff && <DiffModal ctx={ctx} file={diff} onClose={() => setDiff(null)} onOpen={() => (openFile(diff), setDiff(null))} />}
       {managerEl}
       {promptEl}
+      {cloneEl}
     </div>
   );
 }

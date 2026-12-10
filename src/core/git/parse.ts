@@ -291,6 +291,146 @@ export function cloneFolderName(url: string): string {
 
 const isSafeFolderName = (s: string) => /^[A-Za-z0-9._-]{1,100}$/.test(s) && s !== '.' && s !== '..';
 
+/** A folder name made from any text: unsafe characters become "-" ("My App!" → "My-App"). */
+export function safeFolderName(s: string, fallback = 'repository'): string {
+  const clean = s
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 100);
+  return isSafeFolderName(clean) ? clean : fallback;
+}
+
+/** What a pasted repository link points at (see parseRepoLink). */
+export interface RepoLink {
+  /** the URL git clones */
+  cloneUrl: string;
+  /** set when the repository is on github.com (it can then be downloaded without git) */
+  github: { owner: string; repo: string } | null;
+  /** a branch, tag or commit the link names (…/tree/<ref>, …/commit/<sha>, …/releases/tag/<tag>) */
+  ref: string | null;
+  /** the ref is a commit hash, which `git clone --branch` can't take */
+  refIsCommit: boolean;
+  /** a folder or file inside the repository the link names (…/tree/<ref>/<path>) */
+  path: string | null;
+  /** the folder name for the repository ("my-app") */
+  folderName: string;
+}
+
+const GH_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const GH_REPO = /^[A-Za-z0-9._-]{1,100}$/;
+const isHash = (s: string) => /^[0-9a-f]{7,64}$/i.test(s);
+
+function decodePart(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/** "a/b/c" from URL path parts, or null when a part is empty, "." / ".." or has odd characters. */
+function linkPath(parts: string[]): string | null {
+  const segs = parts.map(decodePart).filter(Boolean);
+  if (!segs.length) return null;
+  if (segs.some((p) => p === '.' || p === '..' || /[\\\x00-\x1f]/.test(p))) return null;
+  return segs.join('/');
+}
+
+function linkRef(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const ref = decodePart(raw);
+  return isRefName(ref) || isHash(ref) ? ref : null;
+}
+
+/**
+ * Reads whatever the user pasted as "the repository": a clone URL (https, ssh, git@host:…), a
+ * GitHub page (github.com/owner/repo, …/tree/branch/some/folder, …/blob/…, …/commit/<sha>,
+ * …/releases/tag/<tag>, …/archive/….zip), owner/repo, a GitLab or Bitbucket page
+ * (…/-/tree/branch/…, …/src/branch/…), or a pasted `git clone <url>` / `gh repo clone owner/repo`
+ * command. Null when it isn't any of those.
+ */
+export function parseRepoLink(input: unknown): RepoLink | null {
+  if (typeof input !== 'string') return null;
+  let s = input.trim().replace(/^["'<]+|[">']+$/g, '');
+  // a pasted command: the first word after "clone" that is a link (options and their values are skipped)
+  const cmd = /^(?:git\s+clone|gh\s+repo\s+clone)\s+(.+)$/i.exec(s);
+  if (cmd) {
+    for (const word of cmd[1].split(/\s+/)) {
+      const link = !word.startsWith('-') && !/^(git|gh)$/i.test(word) ? parseRepoLink(word) : null;
+      if (link) return link;
+    }
+    return null;
+  }
+  if (!s || s.length > 2000 || /[\s\x00-\x1f]/.test(s) || s.startsWith('-')) return null;
+
+  const onGithub = (owner: string, repo: string, rest: string[] = [], viaUrl?: string): RepoLink | null => {
+    repo = repo.replace(/\.git$/i, '');
+    if (!GH_NAME.test(owner) || !GH_REPO.test(repo) || repo === '.' || repo === '..') return null;
+    let ref: string | null = null;
+    let refIsCommit = false;
+    let path: string | null = null;
+    const [kind, a, ...more] = rest;
+    if ((kind === 'tree' || kind === 'blob') && a) {
+      ref = linkRef(a);
+      path = ref ? linkPath(more) : null;
+    } else if (kind === 'commit' && a && isHash(a)) {
+      ref = a;
+      refIsCommit = true;
+    } else if (kind === 'releases' && a === 'tag' && more[0]) {
+      ref = linkRef(more[0]);
+    } else if (kind === 'archive' && a) {
+      const name = [a, ...more].join('/').replace(/\.(zip|tar\.gz|tgz)$/i, '').replace(/^refs\/(heads|tags)\//, '');
+      ref = linkRef(name);
+      refIsCommit = !!ref && isHash(ref) && !more.length;
+    }
+    return { cloneUrl: viaUrl ?? `https://github.com/${owner}/${repo}.git`, github: { owner, repo }, ref, refIsCommit, path, folderName: safeFolderName(repo) };
+  };
+
+  // owner/repo
+  const short = /^([^/]+)\/([^/]+)$/.exec(s);
+  if (short && !/[:@]/.test(s) && !s.startsWith('.')) return onGithub(short[1], short[2]);
+
+  if (/^(www\.)?github\.com\//i.test(s)) s = `https://${s}`;
+  const web = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)((?:\/[^?#]*)?)(?:[?#].*)?$/i.exec(s);
+  if (web) return onGithub(web[1], web[2], web[3].split('/').filter(Boolean));
+  if (/^https?:\/\/(?:www\.)?github\.com(?:[/?#]|$)/i.test(s)) return null; // github.com, but not a repository page
+
+  const remote = parseGithubRemote(s);
+  if (remote && isRemoteUrl(s)) return onGithub(remote.owner, remote.repo, [], s);
+
+  // GitLab (…/group/repo/-/tree/ref/path) and Bitbucket (…/ws/repo/src/ref/path) pages
+  const page = /^(https:\/\/[^/?#]+\/[^?#]+?)\/-\/(tree|blob|commit|archive)\/([^?#]+)(?:[?#].*)?$/.exec(s) ?? /^(https:\/\/bitbucket\.org\/[^/?#]+\/[^/?#]+)\/(src)\/([^?#]+)(?:[?#].*)?$/.exec(s);
+  if (page) {
+    const base = page[1].replace(/\.git$/i, '');
+    const [rawRef, ...rest] = page[3].split('/').filter(Boolean);
+    const ref = page[2] === 'archive' ? null : linkRef(rawRef);
+    return {
+      cloneUrl: `${base}.git`,
+      github: null,
+      ref,
+      refIsCommit: page[2] === 'commit' && !!ref && isHash(ref),
+      path: ref && page[2] !== 'commit' ? linkPath(rest) : null,
+      folderName: cloneFolderName(base),
+    };
+  }
+
+  if (!isRemoteUrl(s)) return null;
+  if (/^https?:\/\//i.test(s)) s = s.replace(/[?#].*$/, '').replace(/\/+$/, '');
+  return { cloneUrl: s, github: null, ref: null, refIsCommit: false, path: null, folderName: cloneFolderName(s) };
+}
+
+/** The folder name for what the link names: its folder when it points inside the repository and only files are wanted. */
+export function linkFolderName(link: RepoLink, filesOnly: boolean): string {
+  if (filesOnly && link.path) return safeFolderName(link.path.split('/').pop() ?? '', link.folderName);
+  return link.folderName;
+}
+
+/** A name GitHub accepts for a new repository. */
+export const isGithubRepoName = (name: unknown): name is string => typeof name === 'string' && GH_REPO.test(name) && name !== '.' && name !== '..' && !/\.git$/i.test(name);
+
+/** A GitHub user or organization name. */
+export const isGithubOwner = (name: unknown): name is string => typeof name === 'string' && GH_NAME.test(name);
+
 // ── argument checks ────────────────────────────────────────────────────────
 /**
  * A branch, tag or other ref name git accepts (the rules of `git check-ref-format`), never
