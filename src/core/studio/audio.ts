@@ -17,7 +17,8 @@ export async function decodeAudio(blob: Blob): Promise<AudioBuffer | null> {
   const bytes = await blob.arrayBuffer();
   try {
     const ctx = new OfflineAudioContext(1, 1, 48000);
-    return await ctx.decodeAudioData(bytes.slice(0));
+    // the bytes are not used again, so the decoder may take them (no copy of the whole file)
+    return await ctx.decodeAudioData(bytes);
   } catch {
     // containers the browser's decoder doesn't take: decode through Mediabunny
     try {

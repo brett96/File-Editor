@@ -1,4 +1,4 @@
-import { Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { Suspense, forwardRef, lazy, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import {
   EditorView,
@@ -12,22 +12,14 @@ import {
   crosshairCursor,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
-import {
-  bracketMatching,
-  foldGutter,
-  foldKeymap,
-  indentOnInput,
-  syntaxHighlighting,
-  HighlightStyle,
-} from '@codemirror/language';
+import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from '@codemirror/language';
 import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
 import { javascript } from '@codemirror/lang-javascript';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 import { lintKeymap } from '@codemirror/lint';
-import { tags as t } from '@lezer/highlight';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Map as MapIcon, RefreshCw, WrapText } from 'lucide-react';
 import type { CodeFormat } from '../../core/types';
 import { languageLabel } from '../../core/code/languages';
 import { WARNING_TEXT, bundleHtml, nearestPage, type BundleWarning } from '../../core/web/bundle';
@@ -37,6 +29,9 @@ import { minimalChange } from '../../core/agent/edits';
 import { cx } from '../components';
 import { disposePreview, publishPreview, type PreviewTarget } from './preview-host';
 import { isWorkflowXaml } from '../../core/workflow/xaml';
+import { isDarkTheme, onThemeChange } from '../theme';
+import { SCHEME_CHOICES, chromeVars, resolveScheme, schemeExtension, type SchemeChoice } from './color-schemes';
+import { detectIndentUnit, indentGuides, minimap } from './sublime-extras';
 
 // the workflow designer (UiPath / Windows Workflow .xaml) loads the first time one is opened
 const WorkflowDesigner = lazy(() => import('../workflow/WorkflowDesigner').then((m) => ({ default: m.WorkflowDesigner })));
@@ -52,135 +47,6 @@ export interface CodeEditorHandle {
 }
 
 type ViewMode = 'edit' | 'preview' | 'split';
-
-/** Soft dark theme — easier on the eyes than defaultHighlightStyle's hot reds/purples. */
-const codeHighlight = HighlightStyle.define([
-  { tag: t.comment, color: '#6a9955', fontStyle: 'italic' },
-  { tag: t.lineComment, color: '#6a9955', fontStyle: 'italic' },
-  { tag: t.blockComment, color: '#6a9955', fontStyle: 'italic' },
-  { tag: t.docComment, color: '#6a9955', fontStyle: 'italic' },
-  { tag: t.keyword, color: '#c586c0' },
-  { tag: t.controlKeyword, color: '#c586c0' },
-  { tag: t.operatorKeyword, color: '#c586c0' },
-  { tag: t.moduleKeyword, color: '#c586c0' },
-  { tag: t.definitionKeyword, color: '#569cd6' },
-  { tag: t.string, color: '#ce9178' },
-  { tag: t.special(t.string), color: '#ce9178' },
-  { tag: t.character, color: '#ce9178' },
-  { tag: t.number, color: '#b5cea8' },
-  { tag: t.bool, color: '#569cd6' },
-  { tag: t.null, color: '#569cd6' },
-  { tag: t.regexp, color: '#d16969' },
-  { tag: t.escape, color: '#d7ba7d' },
-  { tag: t.variableName, color: '#9cdcfe' },
-  { tag: t.definition(t.variableName), color: '#9cdcfe' },
-  { tag: t.local(t.variableName), color: '#9cdcfe' },
-  { tag: t.function(t.variableName), color: '#dcdcaa' },
-  { tag: t.definition(t.function(t.variableName)), color: '#dcdcaa' },
-  { tag: t.propertyName, color: '#9cdcfe' },
-  { tag: t.definition(t.propertyName), color: '#9cdcfe' },
-  { tag: t.attributeName, color: '#9cdcfe' },
-  { tag: t.className, color: '#4ec9b0' },
-  { tag: t.typeName, color: '#4ec9b0' },
-  { tag: t.namespace, color: '#4ec9b0' },
-  { tag: t.tagName, color: '#569cd6' },
-  { tag: t.angleBracket, color: '#808080' },
-  { tag: t.operator, color: '#d4d4d4' },
-  { tag: t.punctuation, color: '#d4d4d4' },
-  { tag: t.bracket, color: '#ffd700' },
-  { tag: t.paren, color: '#ffd700' },
-  { tag: t.brace, color: '#ffd700' },
-  { tag: t.squareBracket, color: '#ffd700' },
-  { tag: t.meta, color: '#9b9b9b' },
-  { tag: t.invalid, color: '#f44747' },
-  { tag: t.heading, color: '#569cd6', fontWeight: 'bold' },
-  { tag: t.link, color: '#4ec9b0', textDecoration: 'underline' },
-  { tag: t.url, color: '#4ec9b0' },
-  { tag: t.literal, color: '#b5cea8' },
-  { tag: t.unit, color: '#b5cea8' },
-  { tag: t.color, color: '#ce9178' },
-  { tag: t.self, color: '#569cd6' },
-  { tag: t.labelName, color: '#c8c8c8' },
-]);
-
-const codeTheme = EditorView.theme(
-  {
-    '&': {
-      height: '100%',
-      fontSize: '13.5px',
-      backgroundColor: '#1e1e1e',
-      color: '#d4d4d4',
-    },
-    '.cm-scroller': {
-      overflow: 'auto',
-      fontFamily: 'Consolas, "Cascadia Code", "JetBrains Mono", "Segoe UI Mono", ui-monospace, monospace',
-      lineHeight: '1.55',
-    },
-    '.cm-content': {
-      padding: '14px 0',
-      caretColor: '#aeafad',
-    },
-    '.cm-cursor, .cm-dropCursor': {
-      borderLeftColor: '#aeafad',
-    },
-    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: '#264f78',
-    },
-    '.cm-activeLine': {
-      backgroundColor: '#2a2a2a',
-    },
-    '.cm-gutters': {
-      backgroundColor: '#1e1e1e',
-      color: '#858585',
-      border: 'none',
-      borderRight: '1px solid #2b2b2b',
-      minWidth: '48px',
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: '#2a2a2a',
-      color: '#c6c6c6',
-    },
-    '.cm-lineNumbers .cm-gutterElement': {
-      padding: '0 12px 0 8px',
-      minWidth: '36px',
-    },
-    '.cm-foldGutter .cm-gutterElement': {
-      padding: '0 4px',
-      color: '#6e6e6e',
-    },
-    '.cm-matchingBracket, .cm-nonmatchingBracket': {
-      backgroundColor: '#515c6a',
-      outline: '1px solid #888',
-    },
-    '.cm-searchMatch': {
-      backgroundColor: '#613214',
-      outline: '1px solid #e2b068',
-    },
-    '.cm-searchMatch.cm-searchMatch-selected': {
-      backgroundColor: '#515c6a',
-    },
-    '.cm-selectionMatch': {
-      backgroundColor: '#3a3d41',
-    },
-    '.cm-tooltip': {
-      backgroundColor: '#252526',
-      border: '1px solid #454545',
-      color: '#cccccc',
-    },
-    '.cm-tooltip-autocomplete ul li[aria-selected]': {
-      backgroundColor: '#094771',
-      color: '#ffffff',
-    },
-    '.cm-panels': {
-      backgroundColor: '#252526',
-      color: '#cccccc',
-    },
-    '.cm-panels.cm-panels-top': {
-      borderBottom: '1px solid #2b2b2b',
-    },
-  },
-  { dark: true },
-);
 
 /** HTML, CSS and JavaScript are part of the editor; every other grammar is loaded when a file needs it. */
 function builtInLanguage(format: CodeFormat): Extension | null {
@@ -251,6 +117,68 @@ export interface PreviewSource {
 
 let previewSeq = 1;
 
+/** Where the caret is, for the status bar ("Line 12, Column 5" as Sublime shows it). */
+export interface CursorInfo {
+  line: number;
+  column: number;
+  /** characters selected (0 for a caret) and the lines the selection spans */
+  selected: number;
+  selectedLines: number;
+  /** cursors in a multi-selection */
+  cursors: number;
+}
+
+interface EditorPrefs {
+  scheme: SchemeChoice;
+  wrap: boolean;
+  minimap: boolean;
+}
+
+const PREFS_KEY = 'fe.codeEditor.prefs';
+
+function cursorInfo(state: EditorState): CursorInfo {
+  const main = state.selection.main;
+  const line = state.doc.lineAt(main.head);
+  // columns count a tab as reaching the next tab stop, as Sublime does
+  let column = 1;
+  const tab = state.tabSize;
+  for (let i = line.from; i < main.head; i++) column = state.sliceDoc(i, i + 1) === '\t' ? column + tab - ((column - 1) % tab) : column + 1;
+  let selected = 0;
+  let selectedLines = 0;
+  for (const r of state.selection.ranges) {
+    if (r.empty) continue;
+    selected += r.to - r.from;
+    selectedLines += state.doc.lineAt(r.to).number - state.doc.lineAt(r.from).number + 1;
+  }
+  return { line: line.number, column, selected, selectedLines, cursors: state.selection.ranges.length };
+}
+
+function readPrefs(): EditorPrefs {
+  const fallback: EditorPrefs = { scheme: 'auto', wrap: true, minimap: true };
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null') as Partial<EditorPrefs> | null;
+    if (!raw || typeof raw !== 'object') return fallback;
+    return {
+      scheme: SCHEME_CHOICES.some((c) => c.id === raw.scheme) ? (raw.scheme as SchemeChoice) : fallback.scheme,
+      wrap: typeof raw.wrap === 'boolean' ? raw.wrap : fallback.wrap,
+      minimap: typeof raw.minimap === 'boolean' ? raw.minimap : fallback.minimap,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function writePrefs(p: EditorPrefs): void {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+  } catch {
+    /* private mode: the choice lasts until the tab closes */
+  }
+}
+
+/** Every open editor follows a preference change made in any of them. */
+const prefListeners = new Set<(p: EditorPrefs) => void>();
+
 export const CodeEditor = forwardRef<CodeEditorHandle, {
   initialText: string;
   format: CodeFormat;
@@ -259,12 +187,32 @@ export const CodeEditor = forwardRef<CodeEditorHandle, {
   /** the folder the file was opened from (or its siblings), when there is one */
   source?: PreviewSource | null;
   onChange?: () => void;
-}>(function CodeEditor({ initialText, format, fileName, source = null, onChange }, ref) {
+  /** the caret moved or the selection changed (at most once per frame) */
+  onCursor?: (info: CursorInfo) => void;
+}>(function CodeEditor({ initialText, format, fileName, source = null, onChange, onCursor }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onCursorRef = useRef(onCursor);
+  onCursorRef.current = onCursor;
+  const [prefs, setPrefsState] = useState<EditorPrefs>(readPrefs);
+  const [appDark, setAppDark] = useState(isDarkTheme);
+  useEffect(() => onThemeChange(setAppDark), []);
+  useEffect(() => {
+    const on = (p: EditorPrefs) => setPrefsState(p);
+    prefListeners.add(on);
+    return () => void prefListeners.delete(on);
+  }, []);
+  const setPrefs = (patch: Partial<EditorPrefs>) => {
+    const next = { ...prefs, ...patch };
+    writePrefs(next);
+    for (const l of prefListeners) l(next);
+  };
+  const scheme = resolveScheme(prefs.scheme, appDark);
+  const toggleWrapRef = useRef(() => undefined as void);
+  toggleWrapRef.current = () => setPrefs({ wrap: !prefs.wrap });
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const [mode, setMode] = useState<ViewMode>('edit');
@@ -278,11 +226,17 @@ export const CodeEditor = forwardRef<CodeEditorHandle, {
   const [page, setPage] = useState<string | null>(format === 'html' ? (source?.path ?? null) : null);
   const [error, setError] = useState<string | null>(null);
   const previewId = useMemo(() => `p${Date.now().toString(36)}-${previewSeq++}`, []);
-  const canPreview = format !== 'code';
+  // plain text and source code in other languages have nothing to preview
+  const canPreview = format !== 'code' && format !== 'txt';
   /** a UiPath / Windows Workflow .xaml: shown in the designer, with its XAML a click away */
   const isWorkflow = useMemo(() => /\.xaml$/i.test(fileName) && isWorkflowXaml(initialText), [fileName, initialText]);
   const [workflowView, setWorkflowView] = useState<'designer' | 'xaml'>('designer');
   const designer = isWorkflow && workflowView === 'designer';
+  /**
+   * Re-rendering on every keystroke is only needed while something shows the text live (the
+   * preview, the workflow designer); otherwise typing stays inside CodeMirror.
+   */
+  const liveTextRef = useRef(false);
   const sourceId = source?.id ?? null;
   const ownPath = source?.path ?? fileName;
 
@@ -317,45 +271,68 @@ export const CodeEditor = forwardRef<CodeEditorHandle, {
   }));
 
   const language = useMemo(() => new Compartment(), []);
+  const look = useMemo(() => new Compartment(), []);
+  const wrapping = useMemo(() => new Compartment(), []);
+  const map = useMemo(() => new Compartment(), []);
+  const lookExt = (p: EditorPrefs, dark: boolean) => schemeExtension(resolveScheme(p.scheme, dark));
+  const mapExt = (p: EditorPrefs, dark: boolean) => (p.minimap ? minimap(resolveScheme(p.scheme, dark)) : []);
   const extensions = useMemo(
-    () => [
-      lineNumbers(),
-      highlightActiveLine(),
-      highlightActiveLineGutter(),
-      drawSelection(),
-      dropCursor(),
-      rectangularSelection(),
-      crosshairCursor(),
-      history(),
-      foldGutter(),
-      indentOnInput(),
-      bracketMatching(),
-      closeBrackets(),
-      autocompletion(),
-      highlightSelectionMatches(),
-      codeTheme,
-      syntaxHighlighting(codeHighlight, { fallback: true }),
-      language.of(builtInLanguage(format) ?? []),
-      keymap.of([
-        indentWithTab,
-        ...closeBracketsKeymap,
-        ...defaultKeymap,
-        ...searchKeymap,
-        ...historyKeymap,
-        ...foldKeymap,
-        ...completionKeymap,
-        ...lintKeymap,
-      ]),
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged) {
-          onChangeRef.current?.();
-          setTick((n) => n + 1);
-          const s = sourceRef.current;
-          if (s) bufferChanged(s.id, s.path);
-        }
-      }),
-      EditorView.lineWrapping,
-    ],
+    () => {
+      const tabSize = 4;
+      const unit = detectIndentUnit(initialText.length > 400_000 ? initialText.slice(0, 400_000) : initialText, tabSize);
+      let cursorFrame = 0;
+      return [
+        lineNumbers(),
+        highlightActiveLine(),
+        highlightActiveLineGutter(),
+        drawSelection(),
+        dropCursor(),
+        rectangularSelection(),
+        crosshairCursor(),
+        history(),
+        foldGutter(),
+        indentOnInput(),
+        bracketMatching(),
+        closeBrackets(),
+        autocompletion(),
+        highlightSelectionMatches(),
+        EditorState.tabSize.of(tabSize),
+        indentUnit.of(unit === tabSize && /^\t/m.test(initialText.slice(0, 20_000)) ? '\t' : ' '.repeat(unit)),
+        indentGuides(unit),
+        look.of(lookExt(prefs, appDark)),
+        map.of(mapExt(prefs, appDark)),
+        wrapping.of(prefs.wrap ? EditorView.lineWrapping : []),
+        language.of(builtInLanguage(format) ?? []),
+        keymap.of([
+          { key: 'Alt-z', run: () => (toggleWrapRef.current(), true) },
+          indentWithTab,
+          ...closeBracketsKeymap,
+          ...defaultKeymap,
+          ...searchKeymap,
+          ...historyKeymap,
+          ...foldKeymap,
+          ...completionKeymap,
+          ...lintKeymap,
+        ]),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            onChangeRef.current?.();
+            if (liveTextRef.current) setTick((n) => n + 1);
+            const s = sourceRef.current;
+            if (s) bufferChanged(s.id, s.path);
+          }
+          if ((update.docChanged || update.selectionSet) && onCursorRef.current && !cursorFrame) {
+            cursorFrame = requestAnimationFrame(() => {
+              cursorFrame = 0;
+              const v = viewRef.current;
+              if (v) onCursorRef.current?.(cursorInfo(v.state));
+            });
+          }
+        }),
+      ];
+    },
+    // the look, wrapping and minimap change through their compartments (below), not a new editor
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [format, language],
   );
 
@@ -364,6 +341,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, {
     const state = EditorState.create({ doc: initialText, extensions });
     const view = new EditorView({ state, parent: hostRef.current });
     viewRef.current = view;
+    onCursorRef.current?.(cursorInfo(state));
     return () => {
       view.destroy();
       viewRef.current = null;
@@ -371,6 +349,18 @@ export const CodeEditor = forwardRef<CodeEditorHandle, {
     // Parent remounts this component via key when the document changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extensions]);
+
+  // colour scheme, minimap and word wrap switch in place (undo history and scroll position stay)
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: [
+        look.reconfigure(lookExt(prefs, appDark)),
+        map.reconfigure(mapExt(prefs, appDark)),
+        wrapping.reconfigure(prefs.wrap ? EditorView.lineWrapping : []),
+      ],
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs, appDark, extensions]);
 
   // every grammar but HTML / CSS / JS is its own chunk, fetched the first time a file needs it
   useEffect(() => {
@@ -389,6 +379,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, {
 
   // the folder's pages, for previewing a stylesheet or script where it is used
   const showPreview = canPreview && (mode === 'preview' || mode === 'split');
+  liveTextRef.current = showPreview || designer;
   useEffect(() => {
     if (!showPreview || !source?.pages) return;
     let live = true;
@@ -502,7 +493,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, {
   else note = 'Preview uses a sample page. Open the folder to preview this file in its own page';
 
   return (
-    <div className="code-editor">
+    <div className={cx('code-editor', scheme.dark ? 'is-dark' : 'is-light')} style={chromeVars(scheme) as CSSProperties}>
       <div className="code-toolbar" role="toolbar" aria-label="Code view">
         {isWorkflow && (
           <div className="code-mode-toggle" role="tablist" aria-label="Workflow view">
@@ -544,6 +535,29 @@ export const CodeEditor = forwardRef<CodeEditorHandle, {
           </div>
         )}
         <span className="code-lang-pill">{isWorkflow ? 'Workflow (XAML)' : label}</span>
+        <span className="code-view-tools">
+          <button
+            type="button"
+            className={cx('code-tool-btn', 'code-toggle', prefs.wrap && 'is-active')}
+            aria-pressed={prefs.wrap}
+            title="Word wrap: long lines continue on the next row (Alt+Z)"
+            onClick={() => setPrefs({ wrap: !prefs.wrap })}
+          >
+            <WrapText size={14} /> Wrap
+          </button>
+          <button
+            type="button"
+            className={cx('code-tool-btn', 'code-toggle', prefs.minimap && 'is-active')}
+            aria-pressed={prefs.minimap}
+            title="Minimap: an overview of the file at the right edge; click or drag it to scroll"
+            onClick={() => setPrefs({ minimap: !prefs.minimap })}
+          >
+            <MapIcon size={14} /> Minimap
+          </button>
+          <select className="code-scheme-pick" value={prefs.scheme} aria-label="Colour scheme" title="Colour scheme" onChange={(e) => setPrefs({ scheme: e.target.value as SchemeChoice })}>
+            {SCHEME_CHOICES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+        </span>
         {showPreview && source?.pages && pageChoices.length > 0 && (
           <label className="code-page-pick">
             <span>Page</span>

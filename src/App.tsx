@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { TabActiveContext } from './ui/tab-active';
 import {
@@ -11,6 +11,7 @@ import {
   FileDown,
   FilePlus,
   Film,
+  AudioLines,
   Image as ImageIcon,
   FileText,
   FolderOpen,
@@ -88,7 +89,7 @@ import type { Deck } from './core/slides/model';
 import type { StudioExportChoice } from './ui/studio/StudioExport';
 import type { Project as StudioProject } from './core/studio/model';
 import { VideoEditor, formatTime, rotatedSize, type VideoEditorHandle } from './ui/video/VideoEditor';
-import { CodeEditor, type CodeEditorHandle, type PreviewSource } from './ui/code/CodeEditor';
+import { CodeEditor, type CodeEditorHandle, type CursorInfo, type PreviewSource } from './ui/code/CodeEditor';
 import { ImageExportModal, MediaExportModal, ProgressModal, type ImageExportChoice, type MediaExportChoice } from './ui/media-dialogs';
 import { CONTAINERS, IMAGE_FORMATS, MEDIA_EXTENSIONS_ALL, IMAGE_EXTENSIONS_ALL, sniffMedia, type ContainerFormat, type ImageFormat } from './core/media/media-formats';
 import type { DecodedImage } from './core/media/image-codecs';
@@ -104,6 +105,8 @@ import type { LiteWriteContext, WriteTable } from './core/db/litedb-write';
 import type { VectorEditorHandle } from './ui/vector/VectorEditor';
 import type { VectorExportChoice } from './ui/vector/VectorExport';
 import type { VectorDoc } from './core/vector/model';
+import type { AudioWorkstationHandle } from './ui/audio/AudioWorkstation';
+import type { AudioExportChoice } from './ui/audio/AudioExport';
 
 // Pro editors are desktop-only and loaded on demand, so the web build never downloads them.
 const ProImageEditor = lazy(() => import('./ui/pro-image/ProImageEditor').then((m) => ({ default: m.ProImageEditor })));
@@ -142,6 +145,10 @@ function helpFromHash(): { section: string | null } | null {
 const SlidesEditor = lazy(() => import('./ui/slides/SlidesEditor').then((m) => ({ default: m.SlidesEditor })));
 const StudioEditor = lazy(() => import('./ui/studio/StudioEditor').then((m) => ({ default: m.StudioEditor })));
 const StudioExportModal = lazy(() => import('./ui/studio/StudioExport').then((m) => ({ default: m.StudioExportModal })));
+const AudioWorkstation = lazy(() => import('./ui/audio/AudioWorkstation').then((m) => ({ default: m.AudioWorkstation })));
+const AudioExportModal = lazy(() => import('./ui/audio/AudioExport').then((m) => ({ default: m.AudioExportModal })));
+/** Audio Pro (the sound editor, multitrack and DJ decks) is a pro editor like Vector Studio. */
+const audioProAvailable = () => getHost().kind === 'desktop' || import.meta.env.DEV;
 
 /** PowerPoint files, and the formats that are recognised only to explain how to open them (.ppt, .odp, Google Slides shortcuts). */
 const SLIDE_EXTENSIONS = ['pptx', 'ppsx', 'potx', 'pptm', 'ppsm', 'potm'];
@@ -163,6 +170,8 @@ type OpenDoc =
   | MediaDoc
   /** origin: the file Studio was opened from (null for a .fstudio project); handle: the project file */
   | { kind: 'studio'; key: number; name: string; project: StudioProject; blobs: Map<string, Blob>; origin: MediaDoc | null; protection: ProtectionDraft; handle?: unknown }
+  /** Audio Pro: origin is the opened audio (or video, for its soundtrack); handle: where Save writes the edited sound */
+  | { kind: 'audio'; key: number; name: string; origin: MediaDoc | null; handle?: unknown; protection: ProtectionDraft }
   | { kind: 'sheet'; key: number; name: string; format: SheetFormat; workbook: IWorkbookData; /** too big to re-save after every edit */ large?: boolean; handle?: unknown; protection: ProtectionDraft }
   | { kind: 'slides'; key: number; name: string; deck: Deck; handle?: unknown; protection: ProtectionDraft }
   | { kind: 'database'; key: number; name: string; format: DbFormat; db: SqliteDatabase; /** too big to re-save after every edit */ large?: boolean; /** a LiteDB file: saved back in LiteDB's format */ lite?: LiteState; handle?: unknown; protection: ProtectionDraft };
@@ -259,6 +268,30 @@ function formatSpeed(bytesPerSecond: number): string {
   return mb >= 1 ? `${mb.toFixed(1)} MB/s` : `${Math.max(1, Math.round(bytesPerSecond / 1024))} KB/s`;
 }
 
+/** The caret as Sublime Text's status bar puts it: "Line 12, Column 5", or what is selected. */
+function cursorText(c: CursorInfo): string {
+  const at = `Line ${c.line.toLocaleString()}, Column ${c.column}`;
+  if (c.cursors > 1) return `${c.cursors} selection regions`;
+  if (!c.selected) return at;
+  const chars = `${c.selected.toLocaleString()} ${c.selected === 1 ? 'character' : 'characters'} selected`;
+  return c.selectedLines > 1 ? `${c.selectedLines.toLocaleString()} lines, ${chars}` : chars;
+}
+
+/** A WAV file's bit depth (16 / 24 / 32-bit float), so Save writes it back as it was. */
+async function wavDepthOf(blob: Blob): Promise<16 | 24 | 32> {
+  const h = new DataView(await blob.slice(0, 4096).arrayBuffer());
+  for (let o = 12; o + 8 <= h.byteLength; ) {
+    const id = String.fromCharCode(h.getUint8(o), h.getUint8(o + 1), h.getUint8(o + 2), h.getUint8(o + 3));
+    const size = h.getUint32(o + 4, true);
+    if (id === 'fmt ' && o + 24 <= h.byteLength) {
+      const bits = h.getUint16(o + 22, true);
+      return bits >= 32 ? 32 : bits > 16 ? 24 : 16;
+    }
+    o += 8 + size + (size & 1);
+  }
+  return 24;
+}
+
 function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
   // workers (ffmpeg.wasm) reject with plain strings
@@ -312,7 +345,9 @@ interface TabProps {
  * it is open (inactive tabs are hidden), so switching tabs keeps undo history, selection and
  * scroll position.
  */
-function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSave, actionsSlot, onInfo, onEmpty, register, onOpenFile, onOpenFolder }: TabProps) {
+// memo: the shell re-renders on toasts, drag-over, dirty flags and update progress; a tab whose
+// own props did not change (every hidden tab, usually) skips re-rendering its whole editor.
+const DocumentTab = memo(function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSave, actionsSlot, onInfo, onEmpty, register, onOpenFile, onOpenFolder }: TabProps) {
   const rawHost = getHost();
   const [doc, setDoc] = useState<OpenDoc | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -325,6 +360,8 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
   const [securityOpen, setSecurityOpen] = useState(false);
   const [stats, setStats] = useState<{ words: number; characters: number } | null>(null);
   const [pageCount, setPageCount] = useState<number | null>(null);
+  /** where the caret is in a code / text tab */
+  const [cursor, setCursor] = useState<CursorInfo | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [frameExport, setFrameExport] = useState<{ pixels: Pixels; name: string } | null>(null);
   const [imageStatus, setImageStatus] = useState<{ width: number; height: number } | null>(null);
@@ -335,6 +372,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
   const proImageRef = useRef<ProImageEditorHandle>(null);
   const videoRef = useRef<VideoEditorHandle>(null);
   const studioRef = useRef<StudioHandle>(null);
+  const audioRef = useRef<AudioWorkstationHandle>(null);
   const vectorRef = useRef<VectorEditorHandle>(null);
   const [vectorStatus, setVectorStatus] = useState<{ artboards: number; objects: number } | null>(null);
   const sheetRef = useRef<SheetEditorHandle>(null);
@@ -383,6 +421,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
     setDirty(true);
     autoSaveKick.current();
   }, []);
+  const audioInfo = useCallback((m: string) => toast(m, 'info'), [toast]);
   const markClean = (seq: number) => {
     if (editSeq.current === seq) setDirty(false);
     // the Git panel shows the saved file's changes
@@ -461,22 +500,40 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
   const [gitOpen, setGitOpen] = useState(false);
   const [gitMounted, setGitMounted] = useState(false);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
+  const gitRead = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!gitCtx) return setGitBranch(null);
     let live = true;
-    const read = () =>
+    // background tabs wait: every tab running git on each window focus adds up (3 processes a tab)
+    const read = () => {
+      if (activeRef.current) readNow();
+    };
+    const readNow = () =>
       void runGitOp<{ isRepo: boolean }>(gitCtx, 'info')
         .then((i) => (i.isRepo ? runGitOp<{ branch: string | null; oid: string | null }>(gitCtx, 'status') : null))
         .then((s) => live && setGitBranch(s ? (s.branch ?? `(${s.oid?.slice(0, 7) ?? 'no commits'})`) : null), () => live && setGitBranch(null));
-    read();
+    readNow();
+    gitRead.current = readNow;
     window.addEventListener('fe:git-ran', read);
     window.addEventListener('focus', read);
     return () => {
       live = false;
+      gitRead.current = null;
       window.removeEventListener('fe:git-ran', read);
       window.removeEventListener('focus', read);
     };
   }, [gitCtx]);
+  // a tab brought to the front catches up on what changed while it was in the background
+  const gitSeen = useRef(true);
+  useEffect(() => {
+    if (!active) {
+      gitSeen.current = false;
+      return;
+    }
+    if (gitSeen.current || !gitCtx) return;
+    gitSeen.current = true;
+    gitRead.current?.();
+  }, [active, gitCtx]);
   // after a checkout, pull, stash… re-read this file if it has no unsaved changes
   useEffect(() => {
     const onChanged = async () => {
@@ -508,6 +565,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
   useEffect(() => {
     if (active) return;
     studioRef.current?.stop();
+    audioRef.current?.stop();
     paneRef.current?.querySelectorAll('video, audio').forEach((m) => (m as HTMLMediaElement).pause());
   }, [active]);
 
@@ -627,7 +685,10 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
       }
     }
     if (!info.hasVideo && !info.hasAudio) throw new Error('This file contains no playable video or sound (it may be empty or damaged).');
-    setDoc({ kind: 'media', key: docKey++, name, blob, info, container: containerFor(file.name, info.hasVideo), handle, protection: EMPTY_PROTECTION });
+    const media: MediaDoc = { kind: 'media', key: docKey++, name, blob, info, container: containerFor(file.name, info.hasVideo), handle, protection: EMPTY_PROTECTION };
+    // sound files open in Audio Pro where it is available (video in the video editor; Audio Pro is one click away)
+    if (!info.hasVideo && audioProAvailable()) setDoc({ kind: 'audio', key: docKey++, name, origin: media, handle, protection: EMPTY_PROTECTION });
+    else setDoc(media);
     setDirty(false);
     return true;
   };
@@ -935,7 +996,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
   /** Photoshop files: layered in the desktop pro editor. Returns false when the file is not a PSD. */
   const openPsd = async (file: OpenedFile): Promise<boolean> => {
     if (!/\.(psd|psb)$/i.test(file.name)) return false;
-    if (host.kind !== 'desktop') throw new Error('Photoshop (.psd) files open in the File Editor desktop app, which has the pro photo editor with layers.');
+    if (host.kind !== 'desktop') throw new Error('Photoshop (.psd) files open in the Editor desktop app, which has the pro photo editor with layers.');
     setBusy(`Opening ${file.name}…`);
     try {
       await nextPaint();
@@ -953,7 +1014,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
   /** Studio projects (.fstudio). Returns false when the file is not one. */
   const openProject = async (file: OpenedFile): Promise<boolean> => {
     if (!/\.fstudio$/i.test(file.name)) return false;
-    if (host.kind !== 'desktop') throw new Error('Studio projects (.fstudio) open in the File Editor desktop app.');
+    if (host.kind !== 'desktop') throw new Error('Studio projects (.fstudio) open in the Editor desktop app.');
     setBusy(`Opening ${file.name}…`);
     try {
       await nextPaint();
@@ -1025,7 +1086,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
     if (!vectorAvailable()) {
       // on the web an SVG still opens as a picture in the photo editor
       if (ext !== 'ai') return false;
-      throw new Error('Adobe Illustrator (.ai) files open in the File Editor desktop app, which has Vector Studio.');
+      throw new Error('Adobe Illustrator (.ai) files open in the Editor desktop app, which has Vector Studio.');
     }
     setBusy(`Opening ${file.name}…`);
     try {
@@ -1156,34 +1217,43 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
     }
   };
 
-  /** Desktop: move the open video / audio file between the quick editor and the multi-track Studio. */
-  const switchVideoWorkspace = async (to: 'quick' | 'studio') => {
+  /** Moves the open video / audio file between the quick editor, Audio Pro and the multi-track Studio. */
+  const switchVideoWorkspace = async (to: 'quick' | 'studio' | 'audio') => {
     const d = docRef.current;
-    if (!d) return;
-    if (to === 'studio' && d.kind === 'media') {
-      if (dirtyRef.current && !window.confirm('Changes made in Quick edit (trim, crop, filters…) are not carried into Studio. Open the original file in Studio?')) return;
+    if (!d || d.kind === to || (d.kind === 'studio' && to === 'studio')) return;
+    const origin: MediaDoc | null = d.kind === 'media' ? d : d.kind === 'studio' || d.kind === 'audio' ? d.origin : null;
+    if (!origin) return;
+    const lose: Record<string, string> = {
+      media: 'Changes made in Quick edit (trim, crop, filters…) are not carried over.',
+      studio: 'Your Studio timeline, effects and mix are discarded (export first to keep them).',
+      audio: 'Your Audio Pro edits, arrangement and session files are discarded (export them first to keep them).',
+    };
+    if (dirtyRef.current && !window.confirm(`${lose[d.kind]} Open the original file instead?`)) return;
+    if (d.kind === 'studio') studioRef.current?.stop();
+    if (d.kind === 'audio') audioRef.current?.stop();
+    if (to === 'studio') {
       const { projectFromSource } = await import('./core/studio/build');
       const id = 'S0';
       const project = projectFromSource({
         id,
-        name: d.name,
-        kind: d.info.hasVideo ? 'video' : 'audio',
-        duration: d.info.duration,
-        width: d.info.width,
-        height: d.info.height,
-        hasAudio: d.info.hasAudio,
-        fps: d.info.fps,
+        name: origin.name,
+        kind: origin.info.hasVideo ? 'video' : 'audio',
+        duration: origin.info.duration,
+        width: origin.info.width,
+        height: origin.info.height,
+        hasAudio: origin.info.hasAudio,
+        fps: origin.info.fps,
       });
-      setDoc({ kind: 'studio', key: docKey++, name: d.name, project, blobs: new Map([[id, d.blob]]), origin: d, protection: EMPTY_PROTECTION });
-      setDirty(false);
-      return;
-    }
-    if (to === 'quick' && d.kind === 'studio' && d.origin) {
-      if (dirtyRef.current && !window.confirm('Quick edit works on the original file only, so your Studio timeline, effects and mix will be discarded. Export first to keep them. Continue?')) return;
-      studioRef.current?.stop();
-      setDoc({ ...d.origin, key: docKey++ });
-      setDirty(false);
-    }
+      setDoc({ kind: 'studio', key: docKey++, name: origin.name, project, blobs: new Map([[id, origin.blob]]), origin, protection: EMPTY_PROTECTION });
+    } else if (to === 'audio') {
+      if (!origin.info.hasAudio) {
+        toast('This video has no sound track to edit.');
+        return;
+      }
+      // a video's sound is edited as a new audio file, never saved over the video
+      setDoc({ kind: 'audio', key: docKey++, name: origin.info.hasVideo ? `${baseName(origin.name)}.wav` : origin.name, origin, handle: origin.info.hasVideo ? undefined : origin.handle, protection: EMPTY_PROTECTION });
+    } else setDoc({ ...origin, key: docKey++ });
+    setDirty(false);
   };
 
   const newSpreadsheet = () => {
@@ -1424,12 +1494,12 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
 
   const render = async (format: DocFormat, protection: ProtectionDraft): Promise<Uint8Array> => {
     const d = docRef.current!;
-    if (d.kind === 'vector' || d.kind === 'image' || d.kind === 'proimage' || d.kind === 'media' || d.kind === 'studio' || d.kind === 'sheet' || d.kind === 'database' || d.kind === 'slides') throw new Error('Use the image, video, spreadsheet, presentation or database save dialog.');
+    if (d.kind === 'vector' || d.kind === 'image' || d.kind === 'proimage' || d.kind === 'media' || d.kind === 'studio' || d.kind === 'audio' || d.kind === 'sheet' || d.kind === 'database' || d.kind === 'slides') throw new Error('Use the image, video, spreadsheet, presentation or database save dialog.');
     const pdfProt = protectionToPdf(protection);
     const pw = protection.enabled ? protection.password : undefined;
     if (d.kind === 'code') {
       const text = codeRef.current?.getText() ?? d.text;
-      if (isCodeFormat(format) || format === 'txt') return utf8Encode(text);
+      if (isCodeFormat(format)) return utf8Encode(text);
       const rich = await codeToRich(d.format, text);
       return exportFlow({ ...rich, title: baseName(d.name) }, format, {
         password: format === 'docx' ? pw : undefined,
@@ -1621,6 +1691,39 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
     }
   };
 
+  // ── Audio Pro ────────────────────────────────────────────────────────────
+  /** Exports one of the session's files; `handle`: write back to the opened file (Save). */
+  const saveAudio = async (c: AudioExportChoice, handle?: unknown) => {
+    const d = docRef.current;
+    const ws = audioRef.current;
+    if (d?.kind !== 'audio' || !ws) return;
+    const file = ws.store.file(c.fileId);
+    if (!file) return;
+    ws.stop();
+    const seq = editSeq.current;
+    const info = CONTAINERS[c.container];
+    setProgress({ title: `Saving ${c.fileName}`, phase: 'Encoding', progress: 0 });
+    try {
+      const { exportAudioData } = await import('./core/audio/encode');
+      const bytes = await exportAudioData(file.data, c, (p) => setProgress((cur) => cur && { ...cur, progress: p }));
+      setProgress(null);
+      const res = await host.save({ suggestedName: c.fileName, bytes, mime: info.mime, ext: info.ext, description: info.label, handle });
+      if (!res) return;
+      file.dirty = false;
+      ws.store.emit();
+      // the opened file: later saves go to where it was written
+      if (file.primary || handle !== undefined) {
+        if (res.handle !== undefined) setDoc((cur) => (cur && cur.kind === 'audio' ? { ...cur, name: res.name, handle: res.handle, origin: cur.origin && { ...cur.origin, container: c.container } } : cur));
+        markClean(seq);
+      }
+      toast(`${host.canSaveInPlace || host.kind === 'desktop' ? 'Saved' : 'Downloaded'} ${res.name} (${(bytes.length / 1024 / 1024).toFixed(1)} MB)`, 'info');
+    } catch (err) {
+      toast(`Could not save: ${errorText(err)}`);
+    } finally {
+      setProgress(null);
+    }
+  };
+
   // ── drawings ─────────────────────────────────────────────────────────────
   /** `handle` set: write the editable SVG back to the opened file; otherwise ask where (any export format). */
   const saveVector = async (c: VectorExportChoice, handle: unknown | undefined, quiet = false) => {
@@ -1668,7 +1771,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
         bytes,
         mime: PROJECT_MIME,
         ext: PROJECT_EXT,
-        description: 'File Editor Studio project',
+        description: 'Editor Studio project',
         handle,
         quiet,
       });
@@ -1731,7 +1834,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
     const { readLiteDb } = await import('./core/db/litedb');
     const tables: WriteTable[] = d.db.listObjects().filter((o) => o.kind === 'table').map((o) => ({ name: o.name, ...d.db.readAll(o.name) }));
     const out = writeLiteDb(lite.context, tables);
-    // the file as it was before File Editor first changed it stays beside it
+    // the file as it was before Editor first changed it stays beside it
     const inPlace = handle !== undefined && handle === d.handle;
     const backup = inPlace && lite.original ? await host.backup(handle, d.name, lite.original) : null;
     const name = /\.[A-Za-z0-9]+$/.test(d.name) ? d.name : `${d.name}.db`;
@@ -1957,6 +2060,17 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
       case 'studio':
         await saveStudioProject(d.handle, quiet);
         return true;
+      case 'audio': {
+        // writes the opened file's format back (never in the background: a lossy format re-encodes)
+        const primary = audioRef.current?.primary();
+        const container = d.origin?.container;
+        if (quiet || !primary || !container) return false;
+        const { AUDIO_EXPORT_FORMATS } = await import('./core/audio/encode');
+        if (!AUDIO_EXPORT_FORMATS.includes(container)) return false;
+        const depth = container === 'wav' && d.origin ? await wavDepthOf(d.origin.blob) : 24;
+        await saveAudio({ fileId: primary.id, fileName: d.name, container, depth, dither: depth !== 32, kbps: container === 'opus' ? 192 : 320, sampleRate: null, markers: primary.markers }, d.handle);
+        return true;
+      }
       case 'media':
         // re-encodes, so never in the background
         if (quiet || !CONTAINERS[d.container]) return false;
@@ -2036,7 +2150,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
 
   /** Why the open file can't be saved automatically right now, or null if it can. */
   const autoSaveBlocker = (d: OpenDoc): string | null => {
-    if (d.kind === 'media') return 'Video and audio are re-encoded when saved, so they are saved when you press Save.';
+    if (d.kind === 'media' || d.kind === 'audio') return 'Video and audio are re-encoded when saved, so they are saved when you press Save.';
     if (d.kind === 'database' && d.lite) return 'LiteDB databases are saved when you press Save, so another program\'s data file is never rewritten in the background.';
     if ((d.kind === 'sheet' || d.kind === 'database') && d.large) return `This ${d.kind === 'sheet' ? 'workbook' : 'database'} is large, so it is saved when you press Save rather than after every edit.`;
     if (host.kind === 'web' && !host.canSaveInPlace) return 'Auto-save needs the desktop app or a browser that can save files in place (Chrome, Edge).';
@@ -2126,7 +2240,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
       let url: string;
       if (d.kind === 'database') throw new Error('Databases cannot be printed. Export a query result or open a spreadsheet instead.');
       if (d.kind === 'slides') throw new Error('To print a presentation, choose Save as ▸ PDF and print that file.');
-      if (d.kind === 'media' || d.kind === 'studio') throw new Error('Video and audio cannot be printed. Save a frame as an image to print it.');
+      if (d.kind === 'media' || d.kind === 'studio' || d.kind === 'audio') throw new Error('Video and audio cannot be printed. Save a frame as an image to print it.');
       if (d.kind === 'vector') {
         // the active artboard, as vectors, one per page
         const { docToSvg } = await import('./core/vector/svg');
@@ -2229,7 +2343,10 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
     },
     print,
     protect: () => setSecurityOpen(true),
-    pause: () => studioRef.current?.stop(),
+    pause: () => {
+      studioRef.current?.stop();
+      audioRef.current?.stop();
+    },
   };
   useEffect(() => {
     // stable wrappers, so the shell always reaches the latest closures
@@ -2255,7 +2372,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
       } else if (k === 'p') {
         e.preventDefault();
         void actions.current.print();
-      } else if (docRef.current.kind === 'sheet') {
+      } else if (docRef.current.kind === 'sheet' || docRef.current.kind === 'audio') {
         // the spreadsheet has its own zoom (bottom right) and shortcuts
       } else if (k === '=' || k === '+') {
         e.preventDefault();
@@ -2279,7 +2396,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
         ? doc.format
         : null
     : null;
-  const isMediaDoc = doc?.kind === 'vector' || doc?.kind === 'image' || doc?.kind === 'proimage' || doc?.kind === 'media' || doc?.kind === 'studio';
+  const isMediaDoc = doc?.kind === 'vector' || doc?.kind === 'image' || doc?.kind === 'proimage' || doc?.kind === 'media' || doc?.kind === 'studio' || doc?.kind === 'audio';
   const isDatabase = doc?.kind === 'database';
   const canSwitchFormat = doc?.kind === 'flow' || doc?.kind === 'code' || doc?.kind === 'sheet';
   const currentFormat: SwitchTarget | null = doc?.kind === 'sheet' ? doc.format : format;
@@ -2297,6 +2414,8 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
       ? `${IMAGE_FORMATS[doc.format].label} image`
       : doc?.kind === 'studio'
       ? 'Studio project'
+      : doc?.kind === 'audio'
+      ? 'Audio · Audio Pro'
       : doc?.kind === 'vector'
       ? 'SVG drawing · Vector Studio'
       : doc?.kind === 'media'
@@ -2314,7 +2433,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
           {doc.protection.enabled ? <ShieldCheck size={16} /> : <LockOpen size={16} />}
         </IconButton>
       )}
-      {doc.kind !== 'media' && doc.kind !== 'studio' && doc.kind !== 'database' && doc.kind !== 'slides' && <IconButton label="Print" onClick={print}><Printer size={16} /></IconButton>}
+      {doc.kind !== 'media' && doc.kind !== 'studio' && doc.kind !== 'audio' && doc.kind !== 'database' && doc.kind !== 'slides' && <IconButton label="Print" onClick={print}><Printer size={16} /></IconButton>}
       {doc.kind === 'pdf' && (
         <IconButton label="Convert PDF to editable document" onClick={convertPdfToFlow}><Wand2 size={16} /></IconButton>
       )}
@@ -2354,7 +2473,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
           <RichEditor key={doc.key} ref={richRef} initial={doc.initial} zoom={zoom} onZoom={setZoom} onChange={markDirty} onStats={setStats} onPageCount={setPageCount} onError={toast} />
         )}
         {doc?.kind === 'code' && (
-          <CodeEditor key={doc.key} ref={codeRef} initialText={doc.text} format={doc.format} fileName={doc.name} source={previewSource} onChange={markDirty} />
+          <CodeEditor key={doc.key} ref={codeRef} initialText={doc.text} format={doc.format} fileName={doc.name} source={previewSource} onChange={markDirty} onCursor={setCursor} />
         )}
         {doc?.kind === 'pdf' && (
           <PdfEditor key={doc.key} ref={pdfRef} bytes={doc.bytes} zoom={zoom} onZoom={setZoom} onChange={markDirty} onError={toast} onPageCount={setPageCount} loadAsPdf={loadAsPdf} />
@@ -2375,6 +2494,11 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
         {doc?.kind === 'studio' && (
           <Suspense fallback={<div className="busy" role="status"><span className="spinner" /> Loading Studio…</div>}>
             <StudioEditor key={doc.key} ref={studioRef} initial={doc.project} blobs={doc.blobs} onChange={markDirty} onError={toast} />
+          </Suspense>
+        )}
+        {doc?.kind === 'audio' && (
+          <Suspense fallback={<div className="busy" role="status"><span className="spinner" /> Loading Audio Pro…</div>}>
+            <AudioWorkstation key={doc.key} ref={audioRef} origin={doc.origin ? { name: doc.origin.name, blob: doc.origin.blob } : null} active={active} onChange={markDirty} onError={toast} onInfo={audioInfo} />
           </Suspense>
         )}
         {doc?.kind === 'media' && (
@@ -2495,16 +2619,18 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
             <span>{formatLabel}</span>
           )}
           {doc.kind === 'code' && doc.format === 'code' && <span>{doc.language}</span>}
+          {doc.kind === 'code' && cursor && <span className="status-cursor">{cursorText(cursor)}</span>}
           {host.kind === 'desktop' && (doc.kind === 'image' || doc.kind === 'proimage') && (
             <div className="workspace-switch" role="radiogroup" aria-label="Photo workspace">
               <button type="button" role="radio" aria-checked={doc.kind === 'image'} className={doc.kind === 'image' ? 'is-active' : ''} onClick={() => void switchPhotoWorkspace('quick')} title="Crop, adjust, filters, text and drawing on one image">Quick edit</button>
               <button type="button" role="radio" aria-checked={doc.kind === 'proimage'} className={doc.kind === 'proimage' ? 'is-active' : ''} onClick={() => void switchPhotoWorkspace('pro')} title="Layers, masks, adjustment layers, selections, brushes, filters, Photoshop files">Pro</button>
             </div>
           )}
-          {host.kind === 'desktop' && (doc.kind === 'media' || (doc.kind === 'studio' && doc.origin)) && (
+          {(host.kind === 'desktop' || audioProAvailable()) && (doc.kind === 'media' || ((doc.kind === 'studio' || doc.kind === 'audio') && doc.origin)) && (
             <div className="workspace-switch" role="radiogroup" aria-label="Video and audio workspace">
               <button type="button" role="radio" aria-checked={doc.kind === 'media'} className={doc.kind === 'media' ? 'is-active' : ''} onClick={() => void switchVideoWorkspace('quick')} title="Trim, crop, rotate, filters and format conversion of one file">Quick edit</button>
-              <button type="button" role="radio" aria-checked={doc.kind === 'studio'} className={doc.kind === 'studio' ? 'is-active' : ''} onClick={() => void switchVideoWorkspace('studio')} title="Multi-track timeline, keyframes, titles, compositing, colour grading, green screen, mixing console, loudness and waveform editing">Studio</button>
+              {audioProAvailable() && <button type="button" role="radio" aria-checked={doc.kind === 'audio'} className={doc.kind === 'audio' ? 'is-active' : ''} onClick={() => void switchVideoWorkspace('audio')} title="Sample-accurate sound editing, restoration and mastering, multitrack mixing and DJ decks (for a video: its sound track)">Audio Pro</button>}
+              {host.kind === 'desktop' && <button type="button" role="radio" aria-checked={doc.kind === 'studio'} className={doc.kind === 'studio' ? 'is-active' : ''} onClick={() => void switchVideoWorkspace('studio')} title="Multi-track timeline, keyframes, titles, compositing, colour grading, green screen, mixing console, loudness and waveform editing">Studio</button>}
             </div>
           )}
           {(doc.kind === 'image' || doc.kind === 'proimage') && imageStatus && <span>{imageStatus.width} × {imageStatus.height} px</span>}
@@ -2611,6 +2737,20 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
           </Suspense>
         );
       })()}
+      {exportOpen && doc?.kind === 'audio' && audioRef.current && (
+        <Suspense fallback={null}>
+          <AudioExportModal
+            files={audioRef.current.store.files}
+            initialFileId={audioRef.current.store.active?.id ?? null}
+            initialContainer={doc.origin?.container}
+            onClose={() => setExportOpen(null)}
+            onSubmit={(c) => {
+              setExportOpen(null);
+              void saveAudio(c);
+            }}
+          />
+        </Suspense>
+      )}
       {exportOpen && doc?.kind === 'media' && (() => {
         const e = videoRef.current?.getEdits();
         const r = e ? rotatedSize(doc.info, e) : { width: doc.info.width, height: doc.info.height };
@@ -2758,7 +2898,7 @@ function DocumentTab({ id: tabId, active, start, toast, autoSave, onToggleAutoSa
       </TabActiveContext.Provider>
     </div>
   );
-}
+});
 
 // ── the app shell: tabs, home screen, menus, drag & drop, updates ────────
 interface TabEntry {
@@ -2785,6 +2925,8 @@ function tabIcon(kind: TabInfo['kind']) {
     case 'media':
     case 'studio':
       return <Film size={14} />;
+    case 'audio':
+      return <AudioLines size={14} />;
     case 'code':
       return <FileCode size={14} />;
     case 'vector':
@@ -2960,6 +3102,11 @@ export default function App() {
     showFolder(desktopFolder(bridge, f.id, f.name));
     toast(`Opened ${f.name}.`, 'info');
   };
+  // stable identities for the (memoized) tabs; they call the latest versions
+  const latest = useRef({ openFile, openGitFolder });
+  latest.current = { openFile, openGitFolder };
+  const openFileStable = useCallback((f: OpenedFile) => latest.current.openFile(f), []);
+  const openGitFolderStable = useCallback((f: { id: string; name: string }) => latest.current.openGitFolder(f), []);
   const openRepoFile = (repoPath: string, prefix: string) => {
     const f = folderRef.current;
     if (!f) return;
@@ -3060,7 +3207,7 @@ export default function App() {
   // ── window title / unsaved changes ───────────────────────────────────────
   const activeInfo = activeTab?.info;
   useEffect(() => {
-    host.setTitle?.(activeInfo ? `${activeInfo.dirty ? '• ' : ''}${activeInfo.name} — File Editor` : 'File Editor');
+    host.setTitle?.(activeInfo ? `${activeInfo.dirty ? '• ' : ''}${activeInfo.name} — Editor` : 'Editor');
   }, [activeInfo, host]);
 
   useEffect(() => {
@@ -3124,7 +3271,7 @@ export default function App() {
     const off = window.desktop?.onUpdateStatus?.((st) => {
       if (st.manual) setUpdateDismissed(null);
       if (st.state === 'none') {
-        if (st.manual) toast(`You're up to date — File Editor ${st.version ?? ''} is the latest version.`, 'info');
+        if (st.manual) toast(`You're up to date — Editor ${st.version ?? ''} is the latest version.`, 'info');
         setUpdate(null);
         return;
       }
@@ -3248,7 +3395,7 @@ export default function App() {
       // never let the browser navigate to a dropped file (that would lose unsaved work)
       e.preventDefault();
       // drops on the text are handled by the editor itself (images are embedded)
-      if ((e.target as HTMLElement)?.closest?.('.ProseMirror')) return;
+      if ((e.target as HTMLElement)?.closest?.('.ProseMirror, [data-own-drop]')) return;
       // file handles must be requested during the drop event (Chrome/Edge): they let Save write back
       type HandleItem = DataTransferItem & { getAsFileSystemHandle?(): Promise<FileSystemHandle | null> };
       const items = Array.from(e.dataTransfer?.items ?? []).filter((i) => i.kind === 'file') as HandleItem[];
@@ -3290,10 +3437,10 @@ export default function App() {
           className={cx('brand', activeId === null && 'is-home')}
           onClick={() => activate(null)}
           title={tabs.length ? 'Home (your open files stay open)' : 'Home'}
-          aria-label="File Editor home"
+          aria-label="Editor home"
         >
           <FileText size={18} />
-          <span>File Editor</span>
+          <span>Editor</span>
         </button>
         <nav className="topbar-actions" aria-label="File">
           <Popover label="New file" text align="left" button={<><FilePlus size={16} /><span>New</span></>}>
@@ -3508,8 +3655,8 @@ export default function App() {
           onInfo={onInfo}
           onEmpty={onEmpty}
           register={register}
-          onOpenFile={openFile}
-          onOpenFolder={openGitFolder}
+          onOpenFile={openFileStable}
+          onOpenFolder={openGitFolderStable}
         />
       ))}
       </div>
@@ -3688,7 +3835,7 @@ function StartScreen({
       }
       if (options.length === 1) {
         startInstallerDownload(options[0].url);
-        onToast(`Downloading File Editor ${latest.version}…`, 'info');
+        onToast(`Downloading Editor ${latest.version}…`, 'info');
         return;
       }
       setInstallerChoices({ version: latest.version, options });
@@ -3706,7 +3853,7 @@ function StartScreen({
   return (
     <div className="start">
       <div className="start-inner">
-        <h1>File Editor</h1>
+        <h1>Editor</h1>
         <p className="start-lead">Create, edit, convert and protect documents, spreadsheets, photos, video and audio. Everything runs on your device; no file is uploaded.</p>
         <div className="start-actions">
           <button type="button" className="start-guide" onClick={onHelp}>
@@ -3840,7 +3987,7 @@ function StartScreen({
       </div>
       {installerChoices && (
         <Modal
-          title={`Download File Editor ${installerChoices.version}`}
+          title={`Download Editor ${installerChoices.version}`}
           onClose={() => setInstallerChoices(null)}
           width={440}
           footer={

@@ -1,0 +1,191 @@
+/**
+ * Audio Pro's session: every file the user works on (opened, added, bounced from the
+ * multitrack, recorded from the DJ mixer) with its edit history, markers and analysis. The
+ * Edit, Multitrack and DJ views all read the same files, so a bounce or a recording can be
+ * edited and exported like any other file.
+ *
+ * PCM is large, so the store mutates in place and announces changes (a version number), rather
+ * than copying state through React.
+ */
+import { useSyncExternalStore } from 'react';
+import type { AudioData } from '../../core/studio/dsp';
+import { EditHistory, frames } from '../../core/audio/edit';
+import { peakPyramid, type KeyResult, type PeakLevel, type TempoResult } from '../../core/audio/analysis';
+import type { Marker } from '../../core/audio/wav';
+
+export interface AudioFile {
+  id: string;
+  name: string;
+  data: AudioData;
+  history: EditHistory;
+  markers: Marker[];
+  /** bumps on every change of `data` (caches key on it) */
+  rev: number;
+  tempo?: TempoResult | null;
+  key?: KeyResult | null;
+  analyzing?: boolean;
+  /** the file that was opened (Save writes it back) */
+  primary?: boolean;
+  dirty: boolean;
+}
+
+let idSeq = 1;
+
+export class AudioStore {
+  files: AudioFile[] = [];
+  activeId: string | null = null;
+  version = 0;
+  private listeners = new Set<() => void>();
+  private buffers = new Map<string, { rev: number; buf: AudioBuffer }>();
+  private pyramids = new Map<string, { rev: number; levels: PeakLevel[][] }>();
+  /** a change to any file's audio (the shell marks the document dirty) */
+  onEdit: (() => void) | null = null;
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => void this.listeners.delete(fn);
+  };
+
+  getVersion = () => this.version;
+
+  emit() {
+    this.version++;
+    for (const l of this.listeners) l();
+  }
+
+  get active(): AudioFile | null {
+    return this.files.find((f) => f.id === this.activeId) ?? this.files[0] ?? null;
+  }
+
+  file(id: string | null | undefined): AudioFile | null {
+    return this.files.find((f) => f.id === id) ?? null;
+  }
+
+  add(name: string, data: AudioData, opts: { markers?: Marker[]; primary?: boolean; activate?: boolean; dirty?: boolean } = {}): AudioFile {
+    const f: AudioFile = {
+      id: `f${idSeq++}`,
+      name: this.uniqueName(name),
+      data,
+      history: new EditHistory(),
+      markers: opts.markers ?? [],
+      rev: 1,
+      primary: opts.primary,
+      dirty: opts.dirty ?? false,
+    };
+    this.files.push(f);
+    if (opts.activate || !this.activeId) this.activeId = f.id;
+    this.emit();
+    return f;
+  }
+
+  private uniqueName(name: string): string {
+    if (!this.files.some((f) => f.name === name)) return name;
+    const m = /^(.*?)(\.[^.]+)?$/.exec(name)!;
+    for (let i = 2; ; i++) {
+      const n = `${m[1]} (${i})${m[2] ?? ''}`;
+      if (!this.files.some((f) => f.name === n)) return n;
+    }
+  }
+
+  remove(id: string) {
+    this.files = this.files.filter((f) => f.id !== id);
+    this.buffers.delete(id);
+    this.pyramids.delete(id);
+    if (this.activeId === id) this.activeId = this.files[0]?.id ?? null;
+    this.emit();
+  }
+
+  setActive(id: string) {
+    this.activeId = id;
+    this.emit();
+  }
+
+  /** Replaces a file's audio (after an edit, undo or redo). */
+  setData(f: AudioFile, data: AudioData, markDirty = true) {
+    const scale = data.sampleRate / f.data.sampleRate;
+    if (scale !== 1) f.markers = f.markers.map((m) => ({ ...m, frame: Math.round(m.frame * scale) }));
+    const n = frames(data);
+    f.markers = f.markers.filter((m) => m.frame <= n);
+    f.data = data;
+    f.rev++;
+    // tempo / key may no longer hold for the edited audio
+    if (markDirty) {
+      f.dirty = true;
+      this.onEdit?.();
+    }
+    this.emit();
+  }
+
+  rename(f: AudioFile, name: string) {
+    f.name = name.trim() || f.name;
+    this.emit();
+  }
+
+  /** The file as an AudioBuffer for playback (made once per revision). */
+  buffer(f: AudioFile): AudioBuffer {
+    const hit = this.buffers.get(f.id);
+    if (hit && hit.rev === f.rev) return hit.buf;
+    const n = Math.max(1, frames(f.data));
+    const buf = new AudioBuffer({ numberOfChannels: f.data.channels.length, length: n, sampleRate: f.data.sampleRate });
+    f.data.channels.forEach((c, i) => buf.copyToChannel(c as Float32Array<ArrayBuffer>, i));
+    this.buffers.set(f.id, { rev: f.rev, buf });
+    return buf;
+  }
+
+  /** Min/max pyramids, one per channel (made once per revision). */
+  pyramid(f: AudioFile): PeakLevel[][] {
+    const hit = this.pyramids.get(f.id);
+    if (hit && hit.rev === f.rev) return hit.levels;
+    const levels = f.data.channels.map((c) => peakPyramid(c));
+    this.pyramids.set(f.id, { rev: f.rev, levels });
+    return levels;
+  }
+}
+
+/** Re-renders the component when the store changes. */
+export function useStore(store: AudioStore): number {
+  return useSyncExternalStore(store.subscribe, store.getVersion);
+}
+
+/** "3:07.250" (or "1:02:03.250" past an hour). */
+export function formatClock(sec: number, decimals = 3): string {
+  if (!Number.isFinite(sec)) return '–';
+  const neg = sec < 0;
+  let s = Math.abs(sec);
+  const h = Math.floor(s / 3600);
+  s -= h * 3600;
+  const m = Math.floor(s / 60);
+  s -= m * 60;
+  const ss = s.toFixed(decimals).padStart(decimals ? decimals + 3 : 2, '0');
+  return `${neg ? '−' : ''}${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${ss}`;
+}
+
+export const dbText = (db: number, digits = 1) => (Number.isFinite(db) ? `${db > 0 ? '+' : db < 0 ? '−' : ''}${Math.abs(db).toFixed(digits)}` : '−∞');
+
+/** One AudioContext per workstation, created on the first user gesture. */
+export class AudioOut {
+  private ctxValue: AudioContext | null = null;
+  get ctx(): AudioContext {
+    if (!this.ctxValue) this.ctxValue = new AudioContext({ latencyHint: 'interactive' });
+    if (this.ctxValue.state === 'suspended') void this.ctxValue.resume();
+    return this.ctxValue;
+  }
+  get created() {
+    return this.ctxValue !== null;
+  }
+  close() {
+    void this.ctxValue?.close();
+    this.ctxValue = null;
+  }
+}
+
+/** Peak level of an analyser's latest block, dBFS. */
+export function analyserPeakDb(a: AnalyserNode, scratch: Float32Array<ArrayBuffer>): number {
+  a.getFloatTimeDomainData(scratch);
+  let p = 0;
+  for (let i = 0; i < scratch.length; i++) {
+    const v = Math.abs(scratch[i]);
+    if (v > p) p = v;
+  }
+  return p > 0 ? 20 * Math.log10(p) : -Infinity;
+}

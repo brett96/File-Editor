@@ -1032,8 +1032,8 @@ export const exportDocx: Exporter = async (doc) => {
 
   const file = new Document({
     title: doc.title || undefined,
-    creator: 'File Editor',
-    lastModifiedBy: 'File Editor',
+    creator: 'Editor',
+    lastModifiedBy: 'Editor',
     evenAndOddHeaderAndFooters: evenOdd || undefined,
     styles: {
       default: {

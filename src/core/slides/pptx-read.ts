@@ -33,7 +33,7 @@ import {
   type TransitionType,
 } from './model';
 import { cellFill } from './render';
-import { THEME_MARK, flatten } from './pptx-write';
+import { LEGACY_THEME_MARK, THEME_MARK, flatten } from './pptx-write';
 
 const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
@@ -582,7 +582,7 @@ async function readTree(tree: Element | null, ctx: SlideCtx, part: Part, place: 
         const what = /chart/.test(uri) ? 'Chart of a kind that cannot be drawn here' : /diagram/.test(uri) ? 'SmartArt diagram' : /ole/.test(uri) ? 'Embedded object' : 'Object';
         ctx.warnings.add(/chart/.test(uri) ? 'scatter, radar and other special charts' : `${what.toLowerCase()}s`);
         const pb = place(b);
-        out.push({ id: uid('e'), kind: 'unsupported', label: `${what} (not shown or saved by File Editor)`, x: pb.x, y: pb.y, w: pb.w, h: pb.h, rotation: 0, ...(locked ? { locked: true } : {}) });
+        out.push({ id: uid('e'), kind: 'unsupported', label: `${what} (not shown or saved by Editor)`, x: pb.x, y: pb.y, w: pb.w, h: pb.h, rotation: 0, ...(locked ? { locked: true } : {}) });
         break;
       }
       case 'AlternateContent': {
@@ -693,11 +693,13 @@ export async function readPptx(bytes: Uint8Array): Promise<PptxReadResult> {
     if (!theme) {
       const hex = (k: string, fallback: string) => (scheme[map[k] ?? k] && /^[0-9a-f]{6}$/i.test(scheme[map[k] ?? k]) ? `#${scheme[map[k] ?? k].toLowerCase()}` : fallback);
       const themeName = themePart?.xml.getAttribute('name') ?? '';
-      const ours = themeName.startsWith(THEME_MARK);
-      const known = ours ? THEMES.find((t) => t.name === themeName.slice(THEME_MARK.length)) : undefined;
+      // decks saved before the app was renamed carry the old mark
+      const mark = [THEME_MARK, LEGACY_THEME_MARK].find((m) => themeName.startsWith(m));
+      const ours = mark !== undefined;
+      const known = mark ? THEMES.find((t) => t.name === themeName.slice(mark.length)) : undefined;
       theme = known ?? {
         id: 'file',
-        name: (ours ? themeName.slice(THEME_MARK.length) : themeName) || 'From file',
+        name: (mark ? themeName.slice(mark.length) : themeName) || 'From file',
         background: hex('bg1', '#ffffff'),
         text: hex('tx1', '#000000'),
         // files written here keep their heading colour in dk2; elsewhere titles are the text colour

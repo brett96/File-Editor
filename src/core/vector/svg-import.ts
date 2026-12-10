@@ -134,7 +134,7 @@ function stripDoctype(text: string): string {
   return out;
 }
 
-/** The document a File Editor save embedded, when the drawing has not been changed since. */
+/** The document a Editor save embedded, when the drawing has not been changed since. */
 function embeddedModel(text: string): VectorDoc | null {
   const meta = new RegExp(`<metadata id="${MODEL_ID}" data-hash="([0-9a-f]{8})">([A-Za-z0-9+/=\\s]*)</metadata>`).exec(text);
   const mark = text.indexOf(BODY_MARK);

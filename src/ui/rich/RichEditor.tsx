@@ -1,4 +1,5 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import type { EditorProps } from '@tiptap/pm/view';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useTabActive } from '../tab-active';
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import { TextSelection } from '@tiptap/pm/state';
@@ -901,12 +902,14 @@ function useSideEditor(content: string | undefined, placeholder: string, onChang
     extensions,
     content: content ?? '',
     shouldRerenderOnTransaction: false,
-    editorProps: { attributes: { class: 'doc-content', spellcheck: 'true', 'aria-label': placeholder } },
+    // a new object every render would make TipTap call setOptions (view.setProps) each time
+    editorProps: useMemo(() => ({ attributes: { class: 'doc-content', spellcheck: 'true', 'aria-label': placeholder } }), [placeholder]),
     onUpdate: () => changed.current(),
   });
 }
 
-export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEditor({ initial, zoom, onZoom, onChange, onStats, onPageCount, onError }, ref) {
+// memo: the tab re-renders when the word count or the dirty flag changes; the editor needn't
+export const RichEditor = memo(forwardRef<RichEditorHandle, Props>(function RichEditor({ initial, zoom, onZoom, onChange, onStats, onPageCount, onError }, ref) {
   const [pageSetup, setPageSetup] = useState<PageSetup>(initial.pageSetup ?? DEFAULT_PAGE_SETUP);
   const [setupOpen, setSetupOpen] = useState(false);
   const [find, setFind] = useState<{ replace: boolean; token: number } | null>(null);
@@ -932,13 +935,19 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
   const imgEditRef = useRef<ImageEditorHandle>(null);
   usePinchZoom(scrollEl, sheetEl, zoom, onZoom, { min: 0.25, max: 4 });
   const extensions = useMemo(() => createExtensions(), []);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const onStatsRef = useRef(onStats);
+  onStatsRef.current = onStats;
+  /**
+   * Word and character counts walk the whole document, so they are taken once typing pauses
+   * rather than on every keystroke (a long document stays responsive).
+   */
+  const statsTimer = useRef(0);
+  const reportStats = (e: Editor) => onStatsRef.current?.({ words: e.storage.characterCount.words(), characters: e.storage.characterCount.characters() });
+  useEffect(() => () => window.clearTimeout(statsTimer.current), []);
 
-  const editor = useEditor({
-    extensions,
-    content: initial.html,
-    autofocus: 'start',
-    shouldRerenderOnTransaction: false,
-    editorProps: {
+  const editorProps = useMemo((): EditorProps => ({
       attributes: { class: 'doc-content', spellcheck: 'true', 'aria-label': 'Document' },
       // pasted / dropped image files become embedded images
       handlePaste(view, event) {
@@ -960,7 +969,7 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
         event.preventDefault();
         const images = files.filter((f) => f.type.startsWith('image/'));
         if (!images.length) {
-          onError('To open a document, drop it outside the page or use Open.');
+          onErrorRef.current('To open a document, drop it outside the page or use Open.');
           return true;
         }
         const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? view.state.selection.from;
@@ -972,19 +981,27 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
               const node = view.state.schema.nodes.image.create({ src: img.dataUrl, alt: file.name.replace(/\.[^.]+$/, ''), width: Math.round(img.width * k), height: Math.round(img.height * k) });
               view.dispatch(view.state.tr.insert(Math.min(pos, view.state.doc.content.size), node));
             } catch (err) {
-              onError(err instanceof Error ? err.message : 'Could not insert the image.');
+              onErrorRef.current(err instanceof Error ? err.message : 'Could not insert the image.');
             }
           }
         })();
         return true;
       },
-    },
+  }), []);
+
+  const editor = useEditor({
+    extensions,
+    content: initial.html,
+    autofocus: 'start',
+    shouldRerenderOnTransaction: false,
+    editorProps,
     onUpdate({ editor: e }) {
       onChange();
-      onStats?.({ words: e.storage.characterCount.words(), characters: e.storage.characterCount.characters() });
+      window.clearTimeout(statsTimer.current);
+      statsTimer.current = window.setTimeout(() => reportStats(e), 300);
     },
     onCreate({ editor: e }) {
-      onStats?.({ words: e.storage.characterCount.words(), characters: e.storage.characterCount.characters() });
+      reportStats(e);
     },
   });
 
@@ -1051,11 +1068,18 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
   // Snapshot header/footer HTML so later pages can mirror the live editors
   useEffect(() => {
     if (!headerEditor || !footerEditor) return;
-    const sync = () => setHfSnap({ header: headerEditor.getHTML(), footer: footerEditor.getHTML() });
-    sync();
+    const snap = () => setHfSnap({ header: headerEditor.getHTML(), footer: footerEditor.getHTML() });
+    // the mirrored copies on later pages follow once typing pauses: each copy is an HTML parse
+    let timer = 0;
+    const sync = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(snap, 250);
+    };
+    snap();
     headerEditor.on('update', sync);
     footerEditor.on('update', sync);
     return () => {
+      window.clearTimeout(timer);
       headerEditor.off('update', sync);
       footerEditor.off('update', sync);
     };
@@ -1134,13 +1158,10 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
     measure();
     const ro = new ResizeObserver(measure);
     const body = sheetEl.querySelector('.body-layer');
+    // the observer sees every change of the body's height (no forced layout per keystroke)
     if (body) ro.observe(body);
     else ro.observe(sheetEl);
-    editor?.on('update', measure);
-    return () => {
-      ro.disconnect();
-      editor?.off('update', measure);
-    };
+    return () => ro.disconnect();
   }, [sheetEl, pageSetup, editor, onPageCount]);
 
   // the editor being worked on: the body, or the header / footer while editing it
@@ -1464,4 +1485,4 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
       )}
     </div>
   );
-});
+}));

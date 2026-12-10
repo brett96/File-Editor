@@ -224,7 +224,8 @@ export const StudioEditor = forwardRef<StudioHandle, Props>(function StudioEdito
           .then((buf) => {
             rt.buffer = buf;
             if (buf) {
-              const data = bufferToData(buf);
+              // peaks only read the samples: no copy of every channel
+              const data = { sampleRate: buf.sampleRate, channels: Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i)) };
               rt.peaks = { peaks: waveformPeaks(data, 0, frames(data), Math.min(60000, Math.max(200, Math.ceil(buf.duration * 150)))), duration: buf.duration };
             }
           })
@@ -257,6 +258,10 @@ export const StudioEditor = forwardRef<StudioHandle, Props>(function StudioEdito
         el.load();
       }
       void audioCtx.current?.close();
+      // React's development double-mount runs this and then the effect again: start clean
+      m.clear();
+      v.clear();
+      audioCtx.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -428,7 +433,9 @@ export const StudioEditor = forwardRef<StudioHandle, Props>(function StudioEdito
   };
 
   useEffect(() => {
-    if (!playingRef.current) syncVideos(project, playhead, false);
+    // while playing, the playback loop draws every frame itself (a second draw would be wasted)
+    if (playingRef.current) return;
+    syncVideos(project, playhead, false);
     requestDraw();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, playhead, selectedId, view$]);

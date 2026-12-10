@@ -286,7 +286,7 @@ function readV4(bytes: Uint8Array): LiteDatabase {
 
   const header = new Reader(bytes.subarray(0, V4_PAGE), V4_HEADER + MARKER.length);
   const fileVersion = header.u8();
-  if (fileVersion !== 7) throw new UnsupportedError(`This LiteDB file uses storage version ${fileVersion}, which File Editor can't read (it reads LiteDB 3, 4 and 5 files).`);
+  if (fileVersion !== 7) throw new UnsupportedError(`This LiteDB file uses storage version ${fileVersion}, which Editor can't read (it reads LiteDB 3, 4 and 5 files).`);
   const changeId = header.u16();
   header.pos += 4 + 4; // free-page list, last page
   const userVersion = header.u16();
@@ -515,7 +515,7 @@ function readV5(bytes: Uint8Array): LiteDatabase {
   const pageCount = Math.floor(bytes.length / V5_PAGE);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const fileVersion = bytes[V5_HEADER + MARKER.length];
-  if (fileVersion !== 8) throw new UnsupportedError(`This LiteDB file uses storage version ${fileVersion}, which File Editor can't read (it reads LiteDB 3, 4 and 5 files).`);
+  if (fileVersion !== 8) throw new UnsupportedError(`This LiteDB file uses storage version ${fileVersion}, which Editor can't read (it reads LiteDB 3, 4 and 5 files).`);
 
   const warnings: string[] = [];
   const directory = readBsonDocument(new Reader(bytes.subarray(0, V5_PAGE), V5_COLLECTIONS_AT));

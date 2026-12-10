@@ -118,7 +118,7 @@ function activePath(ws: AgentWorkspace): string | null {
 }
 
 function systemPrompt(mode: Mode, ws: AgentWorkspace, budget: number, overview?: string, capabilities?: string): string {
-  const parts = ['You are the coding assistant built into File Editor, a desktop app for editing files and code.'];
+  const parts = ['You are the coding assistant built into Editor, a desktop app for editing files and code.'];
   const path = activePath(ws);
   const canWork = !!(ws.folder || ws.active);
   if (mode === 'agent' && canWork) {
@@ -988,7 +988,7 @@ export function AgentPanel({ hidden, onClose, getWorkspace, context, licenseVers
       <div className="agent-gate">
         <Lock size={28} />
         <h3>Desktop app only</h3>
-        <p>The coding agent is part of licensed copies of the File Editor desktop app.</p>
+        <p>The coding agent is part of licensed copies of the Editor desktop app.</p>
       </div>
     );
   } else if (!status) {
@@ -1012,7 +1012,7 @@ export function AgentPanel({ hidden, onClose, getWorkspace, context, licenseVers
         <h3>{status.message ? 'Your subscription is paused' : 'A license unlocks the coding agent'}</h3>
         {status.message && <p>{status.message}</p>}
         <p>
-          With a File Editor license, an AI agent works alongside you in the code editor and in opened folders: it reads your project, answers
+          With a Editor license, an AI agent works alongside you in the code editor and in opened folders: it reads your project, answers
           questions and proposes changes you can apply with one click. Pick the model you like from more than 60.
         </p>
         <div className="agent-gate-actions">
@@ -1285,7 +1285,7 @@ export function AgentPanel({ hidden, onClose, getWorkspace, context, licenseVers
               </button>
             )}
           </div>
-          <p className="agent-privacy">Your messages, and the files the agent reads, go through File Editor’s license server to OpenUncensored to be answered. They aren’t stored.</p>
+          <p className="agent-privacy">Your messages, and the files the agent reads, go through Editor’s license server to OpenUncensored to be answered. They aren’t stored.</p>
         </div>
       </>
     );

@@ -29,6 +29,7 @@ import { Modal } from '../components';
 import { formatTimecode } from './Timeline';
 
 let clipboard: AudioData | null = null;
+const UNDO_BUDGET_BYTES = 600 * 1024 * 1024;
 
 const W = 860;
 const H = 200;
@@ -58,8 +59,9 @@ export function AudioClipEditor({ name, data, onApply, onClose }: { name: string
     const cv = canvasRef.current;
     if (!cv) return;
     const dpr = window.devicePixelRatio || 1;
-    cv.width = W * dpr;
-    cv.height = H * dpr;
+    // resizing the backing store reallocates it; only when the size really changed
+    if (cv.width !== W * dpr) cv.width = W * dpr;
+    if (cv.height !== H * dpr) cv.height = H * dpr;
     const ctx = cv.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -93,8 +95,21 @@ export function AudioClipEditor({ name, data, onApply, onClose }: { name: string
 
   useEffect(() => () => stop(), []);
 
+  /**
+   * Undo keeps whole copies, so it is capped by memory (a 30-minute stereo podcast is ~690 MB a
+   * copy) as well as by count. The original (index 0) is kept; the oldest edits go first.
+   */
   const push = (next: AudioData) => {
-    setHist((h) => ({ stack: [...h.stack.slice(0, h.i + 1), next].slice(-30), i: Math.min(h.i + 1, 29) }));
+    setHist((h) => {
+      let stack = [...h.stack.slice(0, h.i + 1), next];
+      const bytes = (d: AudioData) => d.channels.reduce((a, c) => a + c.byteLength, 0);
+      let total = stack.reduce((a, d) => a + bytes(d), 0);
+      while (stack.length > 2 && (stack.length > 30 || total > UNDO_BUDGET_BYTES)) {
+        total -= bytes(stack[1]);
+        stack = [stack[0], ...stack.slice(2)];
+      }
+      return { stack, i: stack.length - 1 };
+    });
   };
   const range = (): [number, number] => sel ?? [0, n];
   const run = (label: string, fn: () => AudioData | void) => {
@@ -170,7 +185,8 @@ export function AudioClipEditor({ name, data, onApply, onClose }: { name: string
   };
 
   const fmt = (f: number) => formatTimecode(f / sr);
-  const pk = peak(audio, ...range());
+  // a full scan of the clip: only when the clip or the selection changes, not on every playback frame
+  const pk = useMemo(() => peak(audio, ...(sel ?? [0, n])), [audio, sel, n]);
   const hasSel = !!sel;
 
   return (

@@ -26,7 +26,7 @@ export const SECTIONS: GuideSection[] = [
     body: (
       <>
         <p>
-          File Editor opens, edits, converts and password-protects documents, PDFs, spreadsheets, photos, video and audio. Everything happens on
+          Editor opens, edits, converts and password-protects documents, PDFs, spreadsheets, photos, video and audio. Everything happens on
           your own device: files are never uploaded, and the app works offline.
         </p>
         <Defs
@@ -73,7 +73,7 @@ export const SECTIONS: GuideSection[] = [
         <ul>
           <li><Ui>Open</Ui> (<Keys k="Ctrl+O" />) and choose a file.</li>
           <li>Drag a file from your desktop or folder onto the window.</li>
-          <li>Desktop app: double-click a file in Explorer/Finder, or use <Ui>Open with ▸ File Editor</Ui>.</li>
+          <li>Desktop app: double-click a file in Explorer/Finder, or use <Ui>Open with ▸ Editor</Ui>.</li>
           <li>
             <Ui>Recent</Ui> lists the files you used last; click one to reopen it, or the <Ui>×</Ui> beside it to remove it from the list. The desktop
             app also has <Ui>File ▸ Open Recent</Ui>, and the home screen shows them too.
@@ -82,7 +82,7 @@ export const SECTIONS: GuideSection[] = [
         <h3>Tabs</h3>
         <p>
           Every file opens in its own tab, so you can work on several at once. A dot on a tab means it has unsaved changes. Click{' '}
-          <Ui>File Editor</Ui> at the top left to go back to the home screen; your files stay open.
+          <Ui>Editor</Ui> at the top left to go back to the home screen; your files stay open.
         </p>
         <Shortcuts
           rows={[
@@ -107,7 +107,7 @@ export const SECTIONS: GuideSection[] = [
         <p>
           <Ui>Open ▸ Open folder</Ui> (<Keys k="Ctrl+Shift+O" />) opens a whole folder, for example a website or a code repository. Its files appear
           in a list on the left; click a folder to look inside, and a file to open it in a tab. A file that is already open is brought to the
-          front instead of being opened twice. Everything File Editor can open works from the list: documents, spreadsheets, photos, video and code.
+          front instead of being opened twice. Everything Editor can open works from the list: documents, spreadsheets, photos, video and code.
         </p>
         <ul>
           <li>The buttons above the list make a <Ui>New file</Ui> or <Ui>New folder</Ui> (inside the folder you clicked last), <Ui>Refresh</Ui> the list, collapse it, and close the folder. Open files stay open.</li>
@@ -134,7 +134,7 @@ export const SECTIONS: GuideSection[] = [
         <ul>
           <li>A stylesheet or script is previewed inside the page it belongs to (the nearest <Ui>index.html</Ui>); choose another with <Ui>Page</Ui>.</li>
           <li>Clicking a link to another page of the folder shows that page.</li>
-          <li><Ui>Refresh</Ui> rebuilds the preview after files changed outside File Editor.</li>
+          <li><Ui>Refresh</Ui> rebuilds the preview after files changed outside Editor.</li>
           <li>
             <Ui>not loaded</Ui> lists what the preview could not use: a file that is missing, an online address (the preview never goes online),
             a package import such as <Ui>react</Ui>, or a file that needs a build step first (TypeScript, JSX, Sass).
@@ -264,8 +264,8 @@ export const SECTIONS: GuideSection[] = [
           </li>
         </ul>
         <Note>
-          Everything else in File Editor stays on your computer. The agent is the exception: your messages, and the files it reads, go through
-          File Editor’s license server to OpenUncensored so the model can answer. They aren’t stored. Each license has a daily allowance; when it
+          Everything else in Editor stays on your computer. The agent is the exception: your messages, and the files it reads, go through
+          Editor’s license server to OpenUncensored so the model can answer. They aren’t stored. Each license has a daily allowance; when it
           runs out, the agent says so and is back the next day (midnight UTC).
         </Note>
       </>
@@ -464,7 +464,7 @@ export const SECTIONS: GuideSection[] = [
         <p>
           How much the grid can hold depends on the device: about 40 million filled cells on a computer with 8 GB of memory or more, fewer on an
           older laptop or a phone (the limit is worked out from the memory the device reports, so it stops before the page runs out). A file past
-          that limit is not refused: File Editor offers to open it as a <strong>database</strong> instead. Each sheet becomes a table, read straight
+          that limit is not refused: Editor offers to open it as a <strong>database</strong> instead. Each sheet becomes a table, read straight
           from the file a row at a time, which you can page through, edit, search with SQL and save as a SQLite file. Values are kept (formula
           results rather than formulas, dates as ISO text); formatting is not, and the original file is not changed.
         </p>
@@ -622,7 +622,7 @@ export const SECTIONS: GuideSection[] = [
             [<>Save</>, <>Save writes the whole database file back (or downloads a copy in the browser). Auto-save works once the file has a place to write.</>],
           ]}
         />
-        <Note>Databases up to 2 GB open (rows are shown 200 at a time, so table size doesn't slow the grid); above 48 MB auto-save is paused and you save with <Keys k="Ctrl+S" />. Other apps' private <code>.db</code> formats (Access, Thumbs.db…) are not databases File Editor can read. Binary (BLOB) values are shown but not edited in place. Password-protected or encrypted SQLite files are not supported.</Note>
+        <Note>Databases up to 2 GB open (rows are shown 200 at a time, so table size doesn't slow the grid); above 48 MB auto-save is paused and you save with <Keys k="Ctrl+S" />. Other apps' private <code>.db</code> formats (Access, Thumbs.db…) are not databases Editor can read. Binary (BLOB) values are shown but not edited in place. Password-protected or encrypted SQLite files are not supported.</Note>
       </>
     ),
   },
@@ -892,7 +892,7 @@ export const SECTIONS: GuideSection[] = [
         <h3>Opening and saving</h3>
         <Defs
           rows={[
-            [<>SVG</>, <>The working format. A drawing saved here reopens exactly: artboards, layers, meshes, text settings and swatches. Every browser and vector app shows the same file as a normal SVG. If another program changes the file, File Editor reads its version of the drawing.</>],
+            [<>SVG</>, <>The working format. A drawing saved here reopens exactly: artboards, layers, meshes, text settings and swatches. Every browser and vector app shows the same file as a normal SVG. If another program changes the file, Editor reads its version of the drawing.</>],
             [<>Illustrator (.ai)</>, <>Files saved with <em>Create PDF Compatible File</em> (Illustrator's default) open as editable paths, gradients, text and images, one artboard per page. Live effects, symbols and Illustrator's own layer names are flattened into plain objects. The .ai file is never overwritten: Save writes an SVG beside it. <Ui>Save as</Ui> can write an .ai file that Illustrator opens.</>],
             [<>PDF</>, <>One vector page per artboard.</>],
             [<>PNG, JPEG, WebP</>, <>A picture of one artboard at 0.5× to 8×, with a transparent or coloured background.</>],

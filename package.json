@@ -1,10 +1,10 @@
 {
-  "name": "file-editor",
-  "productName": "File Editor",
+  "name": "editor",
+  "productName": "Editor",
   "version": "0.2.3",
   "private": true,
   "description": "Create, edit, convert and password-protect documents (DOCX, PDF, ODT, RTF, Markdown, HTML, TXT), spreadsheets (XLSX, CSV, TSV), presentations (PPTX) and SQLite databases on the web or desktop.",
-  "author": "File Editor",
+  "author": "Editor",
   "type": "module",
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -114,7 +114,7 @@
   },
   "build": {
     "appId": "com.fileeditor.app",
-    "productName": "File Editor",
+    "productName": "Editor",
     "copyright": "Copyright © 2026",
     "directories": {
       "output": "release",
@@ -351,8 +351,8 @@
       },
       {
         "ext": "fstudio",
-        "name": "File Editor Studio Project",
-        "description": "File Editor Studio project",
+        "name": "Editor Studio Project",
+        "description": "Editor Studio project",
         "role": "Editor",
         "mimeType": "application/x-file-editor-studio"
       }
@@ -367,7 +367,7 @@
           ]
         }
       ],
-      "artifactName": "File-Editor-Setup-${version}-${arch}.${ext}",
+      "artifactName": "Editor-Setup-${version}-${arch}.${ext}",
       "verifyUpdateCodeSignature": true,
       "signtoolOptions": {
         "signingHashAlgorithms": [
@@ -406,7 +406,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "notarize": true,
-      "artifactName": "File-Editor-${version}-${arch}.${ext}"
+      "artifactName": "Editor-${version}-${arch}.${ext}"
     },
     "dmg": {
       "sign": false

@@ -100,7 +100,7 @@ export function runGit(cwd: string, args: string[], opts: RunOptions = {}): Prom
       child = spawn('git', [...SAFE_CONFIG, ...(opts.config ?? []), ...args], { cwd, env, windowsHide: true }) as ChildProcessWithoutNullStreams;
       child.stdin.end();
     } catch {
-      reject(new GitError('Git is not installed (or not on the PATH). Install it from git-scm.com, then restart File Editor.', 'not-installed'));
+      reject(new GitError('Git is not installed (or not on the PATH). Install it from git-scm.com, then restart Editor.', 'not-installed'));
       return;
     }
     const out: Buffer[] = [];
@@ -139,7 +139,7 @@ export function runGit(cwd: string, args: string[], opts: RunOptions = {}): Prom
     });
     child.on('error', (e: NodeJS.ErrnoException) =>
       finish(() =>
-        reject(e.code === 'ENOENT' ? new GitError('Git is not installed (or not on the PATH). Install it from git-scm.com, then restart File Editor.', 'not-installed') : new GitError(e.message, 'failed')),
+        reject(e.code === 'ENOENT' ? new GitError('Git is not installed (or not on the PATH). Install it from git-scm.com, then restart Editor.', 'not-installed') : new GitError(e.message, 'failed')),
       ),
     );
     child.on('close', (codeNum) => {

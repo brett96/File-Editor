@@ -30,6 +30,11 @@ import { activateLicense, getLicenseState, refreshLicenseStatus } from './licens
 import { CODE_EXTENSIONS, isCodeFileName } from '../src/core/code/languages';
 import { isSafeName, safeSegments } from '../src/core/web/paths';
 
+// The app was called "File Editor" before it became "Editor". Electron names the settings folder
+// after the product, so keep the old folder: settings, recent files, the license activation,
+// sign-ins and the update log all stay where existing installs have them.
+app.setPath('userData', join(app.getPath('appData'), 'File Editor'));
+
 const APP_SCHEME = 'app';
 const APP_HOST = 'editor';
 const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
@@ -556,14 +561,14 @@ function buildMenu() {
         },
         { type: 'separator' },
         {
-          label: 'About File Editor',
+          label: 'About Editor',
           click: async () => {
             const lic = await getLicenseState().catch(() => null);
             const licensed = lic?.status === 'active' ? `Licensed to ${lic.email} (key ${lic.keyHint}).` : 'Not activated.';
             void dialog.showMessageBox({
               type: 'info',
               title: 'About',
-              message: `File Editor ${app.getVersion()}`,
+              message: `Editor ${app.getVersion()}`,
               detail: `Documents are processed locally on this computer and are never uploaded. The coding agent (licensed copies) sends your messages, and the files it reads, through the license server to OpenUncensored.\n\n${licensed}`,
             });
           },
@@ -577,10 +582,10 @@ function buildMenu() {
 /** Help menu says "View License Info…" once this computer holds an active license. */
 let licensed = false;
 /** Last title from the renderer (without the unlicensed marker). */
-let titleBase = 'File Editor';
+let titleBase = 'Editor';
 
 function windowTitle(): string {
-  const base = titleBase.replace(/\s*\(UNLICENSED\)\s*$/i, '').trimEnd() || 'File Editor';
+  const base = titleBase.replace(/\s*\(UNLICENSED\)\s*$/i, '').trimEnd() || 'Editor';
   return licensed ? base : `${base} (UNLICENSED)`;
 }
 
@@ -1057,7 +1062,7 @@ async function startAutoUpdates() {
   u.autoDownload = true;
   u.autoInstallOnAppQuit = true;
   u.allowPrerelease = false;
-  logUpdate('info', `File Editor ${app.getVersion()} started (${process.platform}-${process.arch})`);
+  logUpdate('info', `Editor ${app.getVersion()} started (${process.platform}-${process.arch})`);
   u.on('checking-for-update', () => setUpdateStatus({ state: 'checking', manual: manualCheck }));
   u.on('update-not-available', () => {
     setUpdateStatus({ state: 'none', version: app.getVersion(), manual: manualCheck });

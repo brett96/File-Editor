@@ -1,5 +1,5 @@
 # Builds the desktop installers and publishes them as a GitHub Release.
-# Installed copies of File Editor check that release feed (latest.yml / latest-mac.yml) and
+# Installed copies of Editor check that release feed (latest.yml / latest-mac.yml) and
 # update themselves — see "Desktop updates" in the README.
 #
 # To ship an update:  bump "version" in package.json, commit and push, then
@@ -53,7 +53,7 @@ jobs:
             fi
             echo "Reusing the existing draft for $TAG"
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "File Editor ${TAG#v}" \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "Editor ${TAG#v}" \
               --target "$GITHUB_SHA" --generate-notes
           fi
 

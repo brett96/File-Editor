@@ -1,7 +1,7 @@
 /**
  * The photo editor's AI edit (licensed desktop copies): change the picture by describing the
  * change, or make a new picture, with one of OpenUncensored's image models. The picture goes
- * through File Editor's license server (electron/agent.ts → /api/agent/image), which checks the
+ * through Editor's license server (electron/agent.ts → /api/agent/image), which checks the
  * license and the daily picture allowance and holds the API key. The result is shown first;
  * Apply puts it on the canvas as one undoable step.
  */
@@ -187,14 +187,14 @@ export function AiImagePanel({
 
   let body: ReactNode;
   if (!bridge) {
-    body = <p className="panel-note">AI edits are part of licensed copies of the File Editor desktop app.</p>;
+    body = <p className="panel-note">AI edits are part of licensed copies of the Editor desktop app.</p>;
   } else if (licensed === null || (licensed && !models && !loadError)) {
     body = <p className="panel-note"><span className="spinner" /> Loading…</p>;
   } else if (!licensed) {
     body = (
       <div className="ai-gate">
         <Lock size={22} />
-        <p>A File Editor license unlocks AI edits: describe a change and an image model makes it. Enter your key under <strong>Help ▸ License</strong>.</p>
+        <p>A Editor license unlocks AI edits: describe a change and an image model makes it. Enter your key under <strong>Help ▸ License</strong>.</p>
       </div>
     );
   } else if (loadError) {
@@ -333,7 +333,7 @@ export function AiImagePanel({
             {usage.paused ? 'Paused by the service’s monthly limit until the 1st.' : `AI pictures today: ${usage.images} of ${usage.dailyImages}${full ? ' (resets at midnight UTC)' : ''}`}
           </p>
         )}
-        <p className="panel-note ai-privacy">The picture and your description go through File Editor’s license server to OpenUncensored to be made. They aren’t stored.</p>
+        <p className="panel-note ai-privacy">The picture and your description go through Editor’s license server to OpenUncensored to be made. They aren’t stored.</p>
       </>
     );
   }

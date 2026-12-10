@@ -284,7 +284,7 @@ export async function imageToPdf(px: Pixels, title: string, quality = 90): Promi
   const { PDFDocument } = await import('@cantoo/pdf-lib');
   const doc = await PDFDocument.create();
   doc.setTitle(title);
-  doc.setProducer('File Editor');
+  doc.setProducer('Editor');
   const opaque = !hasTransparency(px);
   const bytes = opaque ? await canvasEncode(px, 'image/jpeg', quality) : await canvasEncode(px, 'image/png');
   const img = opaque ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);

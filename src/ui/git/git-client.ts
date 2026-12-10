@@ -63,7 +63,7 @@ export async function git<T = unknown>(
   opts: { onProgress?: (line: string) => void; onStart?: (cancel: () => void) => void } = {},
 ): Promise<T> {
   const bridge = window.desktop?.git;
-  if (!bridge) throw new GitCallError('Git works in the File Editor desktop app.', 'unavailable');
+  if (!bridge) throw new GitCallError('Git works in the Editor desktop app.', 'unavailable');
   const opId = `g${Date.now().toString(36)}${(opSeq++).toString(36)}`;
   const off = opts.onProgress ? bridge.onProgress((id, line) => id === opId && opts.onProgress!(line)) : null;
   opts.onStart?.(() => bridge.cancel(opId));

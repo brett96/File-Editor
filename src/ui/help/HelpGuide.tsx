@@ -162,7 +162,7 @@ export function HelpGuide({ section, desktop, onClose }: { section?: string | nu
               </h2>
               {sec.desktop && !desktop && (
                 <p className="hg-desktop-note">
-                  <Monitor size={14} /> This feature is in the File Editor desktop app for Windows and macOS. The web version doesn't include it.
+                  <Monitor size={14} /> This feature is in the Editor desktop app for Windows and macOS. The web version doesn't include it.
                 </p>
               )}
               {sec.body}

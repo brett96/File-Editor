@@ -19,7 +19,7 @@ export const DB_MAX_BYTES = 2 * 1024 * 1024 * 1024 - 1;
 export function describeNonSqlite(head: Uint8Array): string | null {
   const ascii = (off: number, n: number) => String.fromCharCode(...head.subarray(off, off + n));
   if (ascii(4, 15) === 'Standard Jet DB' || ascii(4, 15) === 'Standard ACE DB') return 'a Microsoft Access database';
-  if (head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0) return 'a Windows compound file (such as Thumbs.db), not a database File Editor can open';
+  if (head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0) return 'a Windows compound file (such as Thumbs.db), not a database Editor can open';
   if (ascii(0, 4) === 'PK\u0003\u0004') return 'a zip archive';
   if (ascii(0, 6) === '-- H2 ' || ascii(0, 16).startsWith('-- H2')) return 'an H2 database';
   if (ascii(0, 4) === 'T-DB') return 'a Realm database';
@@ -168,7 +168,7 @@ export class SqliteDatabase {
 
   static async open(bytes?: Uint8Array): Promise<SqliteDatabase> {
     if (bytes && bytes.byteLength > DB_MAX_BYTES) {
-      throw new Error(`This database is ${(bytes.byteLength / (1024 * 1024 * 1024)).toFixed(1)} GB. File Editor opens SQLite files up to 2 GB.`);
+      throw new Error(`This database is ${(bytes.byteLength / (1024 * 1024 * 1024)).toFixed(1)} GB. Editor opens SQLite files up to 2 GB.`);
     }
     if (bytes && bytes.byteLength >= 15) {
       let magic = '';

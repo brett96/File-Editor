@@ -205,7 +205,7 @@ export async function importAi(bytes: Uint8Array, password?: string): Promise<Ai
     throw new Error(
       head.startsWith('%!PS')
         ? 'This Illustrator file was saved without PDF compatibility (or by Illustrator 8 or older), so it holds only PostScript. Re-save it from Illustrator with "Create PDF Compatible File" on, or export it as SVG.'
-        : 'This is not an Illustrator or PDF file File Editor can read.',
+        : 'This is not an Illustrator or PDF file Editor can read.',
     );
   }
   const lib = await loadPdfjs();
@@ -487,6 +487,6 @@ export async function importAi(bytes: Uint8Array, password?: string): Promise<Ai
   } finally {
     await pdf.close();
   }
-  if (!layers.some((l) => l.children.length)) warnings.add('This file has no vector artwork File Editor could read');
+  if (!layers.some((l) => l.children.length)) warnings.add('This file has no vector artwork Editor could read');
   return { doc: { version: 1, artboards, layers, swatches: DEFAULT_SWATCHES, textStyles: [] }, warnings: [...warnings] };
 }

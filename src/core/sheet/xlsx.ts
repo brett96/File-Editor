@@ -332,7 +332,7 @@ function excelStyle(st: IStyleData): Partial<ExcelJSTypes.Style> {
 export async function writeXlsx(data: IWorkbookData): Promise<Uint8Array> {
   const ExcelJS = await loadExcelJS();
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'File Editor';
+  wb.creator = 'Editor';
   wb.created = new Date();
   const used = new Set<string>();
 

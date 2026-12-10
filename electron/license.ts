@@ -278,7 +278,7 @@ export async function activateLicense(rawKey: unknown): Promise<ActivateResult> 
     return { ok: false, code: String(data.code ?? 'error'), error: String(data.error ?? `Activation failed (HTTP ${status}). Please try again.`) };
   }
   const payload = verifyToken(data.token, device);
-  if (!payload) return { ok: false, code: 'bad-token', error: 'The license server sent an activation this app could not verify. Please update File Editor and try again.' };
+  if (!payload) return { ok: false, code: 'bad-token', error: 'The license server sent an activation this app could not verify. Please update Editor and try again.' };
   const lic = (data.license ?? {}) as { activatedAt?: string; plan?: unknown; renewsAt?: unknown; endsAt?: unknown };
   await writeStored({ token: data.token, status: 'active', activatedAt: lic.activatedAt, plan: planOf(lic.plan), renewsAt: isoOrNull(lic.renewsAt), endsAt: isoOrNull(lic.endsAt), checkedAt: Date.now() });
   return { ok: true, state: await getLicenseState() };

@@ -149,7 +149,7 @@ export type AgentErrorCode =
 export type AgentResponse<T> = ({ ok: true } & T) | { ok: false; code: AgentErrorCode; error: string };
 
 export interface AgentStatus {
-  /** this computer holds an active File Editor license */
+  /** this computer holds an active Editor license */
   licensed: boolean;
   purchaseUrl: string;
   /** why the license isn't usable now (a subscription that isn't paid) */

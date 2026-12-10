@@ -45,12 +45,14 @@ export type CodeLanguage = 'html' | 'css' | 'js';
 /**
  * Everything edited as source text. 'code' is any other language (TypeScript, Python, YAML…):
  * the file keeps its own extension and is saved back as the text it is (core/code/languages.ts).
+ * 'txt' is plain text: a text editor (line numbers, monospace, exact whitespace, any size of
+ * file) suits it better than a word processor, whose formatting a .txt file cannot keep anyway.
  */
-export type CodeFormat = CodeLanguage | 'code';
+export type CodeFormat = CodeLanguage | 'code' | 'txt';
 
 /** Formats edited as source text in the code editor (not TipTap). */
 export function isCodeFormat(format: DocFormat): format is CodeFormat {
-  return format === 'html' || format === 'css' || format === 'js' || format === 'code';
+  return format === 'html' || format === 'css' || format === 'js' || format === 'code' || format === 'txt';
 }
 
 export type PageSize = 'letter' | 'a4' | 'legal';

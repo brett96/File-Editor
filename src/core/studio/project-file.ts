@@ -63,7 +63,7 @@ export async function readProjectFile(bytes: Uint8Array): Promise<{ project: Pro
   if (!entry) throw new Error('This is not a Studio project file (project.json is missing).');
   const manifest = JSON.parse(await entry.async('string')) as Manifest;
   if (manifest.app !== MAGIC || !manifest.project?.tracks) throw new Error('This is not a Studio project file.');
-  if (manifest.version > VERSION) throw new Error('This project was saved by a newer version of File Editor. Update the app to open it.');
+  if (manifest.version > VERSION) throw new Error('This project was saved by a newer version of Editor. Update the app to open it.');
   const blobs = new Map<string, Blob>();
   for (const [id, path] of Object.entries(manifest.media ?? {})) {
     const f = zip.file(path);

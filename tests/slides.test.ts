@@ -365,3 +365,14 @@ describe('password-protected presentations', () => {
     expect(plainText((deck.slides[0].elements[0] as ShapeElement).text)).toBe('Quarterly Review');
   });
 });
+
+describe('decks saved before the rename', () => {
+  it('still recognises the theme of a deck saved as "File Editor"', async () => {
+    const zip = await JSZip.loadAsync(await writePptx(sampleDeck(), { title: 'Test' }));
+    const xml = await zip.file('ppt/theme/theme1.xml')!.async('string');
+    expect(xml).toContain('name="Editor ');
+    zip.file('ppt/theme/theme1.xml', xml.replace('name="Editor ', 'name="File Editor '));
+    const { deck } = await readPptx(await zip.generateAsync({ type: 'uint8array' }));
+    expect(deck.theme).toEqual(THEMES[3]);
+  });
+});

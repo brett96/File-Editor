@@ -15,7 +15,7 @@ import { FORMATS, FORMAT_ORDER, extensionOf } from './registry';
 import { SHEET_EXTENSIONS, SHEET_FORMATS, SHEET_FORMAT_ORDER } from './sheet/workbook';
 
 /** The kinds of open document (one per editor). */
-export type DocKind = 'flow' | 'code' | 'pdf' | 'sheet' | 'database' | 'image' | 'proimage' | 'media' | 'studio' | 'vector' | 'slides';
+export type DocKind = 'flow' | 'code' | 'pdf' | 'sheet' | 'database' | 'image' | 'proimage' | 'media' | 'studio' | 'audio' | 'vector' | 'slides';
 
 /** Families of file formats. */
 export type FileFamily = 'document' | 'pdf' | 'spreadsheet' | 'database' | 'image' | 'video' | 'audio' | 'project' | 'presentation' | 'archive';
@@ -43,6 +43,7 @@ const KIND_LABEL: Record<DocKind, string> = {
   proimage: 'A photo',
   media: 'A video or audio file',
   studio: 'A Studio project',
+  audio: 'An audio file',
   vector: 'A drawing',
   slides: 'A presentation',
 };
@@ -62,6 +63,8 @@ const TARGETS: Record<DocKind, FileFamily[]> = {
   // image: an animated GIF, or one frame saved as a picture
   media: ['video', 'audio', 'image'],
   studio: ['video', 'audio', 'project'],
+  // Audio Pro writes sound only
+  audio: ['audio'],
   // a drawing is written as SVG / Illustrator (vector images), a PDF, or a picture of an artboard
   vector: ['image', 'pdf'],
   // archive: every slide as a picture, zipped
@@ -99,7 +102,7 @@ function families(): Map<string, FileFamily[]> {
   return map;
 }
 
-/** The families a file extension (without the dot) belongs to; empty when it is not one File Editor knows. */
+/** The families a file extension (without the dot) belongs to; empty when it is not one Editor knows. */
 export function familiesOfExtension(ext: string): FileFamily[] {
   return families().get(ext.toLowerCase()) ?? [];
 }

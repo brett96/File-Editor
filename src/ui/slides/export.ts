@@ -34,7 +34,7 @@ export async function deckToPdf(deck: Deck, title: string, progress?: Progress):
   const { PDFDocument } = await import('@cantoo/pdf-lib');
   const pdf = await PDFDocument.create();
   pdf.setTitle(title);
-  pdf.setCreator('File Editor');
+  pdf.setCreator('Editor');
   const slides = deck.slides.filter((s) => !s.hidden);
   const list = slides.length ? slides : deck.slides;
   const w = deck.width * 0.75;

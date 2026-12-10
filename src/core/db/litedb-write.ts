@@ -456,7 +456,7 @@ function cellsEqual(a: LiteCell, b: LiteCell): boolean {
  * reason instead when it can't (the caller then opens the database as a copy).
  */
 export function prepareWriteBack(db: LiteDatabase): { context: LiteWriteContext } | { reason: string } {
-  if (db.version !== 4 || !db.header) return { reason: 'it is a LiteDB 5 file, which File Editor can read but not write' };
+  if (db.version !== 4 || !db.header) return { reason: 'it is a LiteDB 5 file, which Editor can read but not write' };
   if (db.warnings.length) return { reason: 'part of it could not be read' };
   const split: Element[][][] = [];
   for (const col of db.collections) {
@@ -464,7 +464,7 @@ export function prepareWriteBack(db: LiteDatabase): { context: LiteWriteContext 
     try {
       split.push(col.raw.map(splitDocument));
     } catch {
-      return { reason: `a document in "${col.name}" uses a value type File Editor does not know` };
+      return { reason: `a document in "${col.name}" uses a value type Editor does not know` };
     }
     for (const index of col.indexes) {
       if (!expressionPath(index.expression)) return { reason: `the index "${index.field}" of "${col.name}" uses an expression (${index.expression})` };
@@ -495,7 +495,7 @@ export function prepareWriteBack(db: LiteDatabase): { context: LiteWriteContext 
   };
   const culture = sortedBy('culture');
   const ordinal = culture === null ? null : sortedBy('ordinal');
-  if (culture !== null && ordinal !== null) return { reason: `its index ${culture} is sorted in a way File Editor cannot reproduce` };
+  if (culture !== null && ordinal !== null) return { reason: `its index ${culture} is sorted in a way Editor cannot reproduce` };
 
   const collections = new Map<string, ContextCollection>();
   db.collections.forEach((col, c) => {
@@ -748,7 +748,7 @@ function writeCollection(pages: PageSet, col: BuiltCollection, order: TextOrder)
   const layouts: { id: number; nodes: Node[]; used: number }[][] = [];
   for (const index of col.indexes) {
     const path = expressionPath(index.expression);
-    if (!path) throw new Error(`The index "${index.field}" of "${col.name}" uses an expression File Editor cannot write.`);
+    if (!path) throw new Error(`The index "${index.field}" of "${col.name}" uses an expression Editor cannot write.`);
     const nodes: Node[] = col.docs.map((doc, i) => {
       let key: Key;
       try {

@@ -222,7 +222,7 @@ export function parseCube(text: string, fallbackName = 'LUT'): Lut3D {
     } else if (upper.startsWith('LUT_3D_SIZE')) {
       size = parseInt(line.split(/\s+/)[1], 10);
     } else if (upper.startsWith('LUT_1D_SIZE')) {
-      throw new Error('This is a 1D LUT. File Editor applies 3D LUTs (.cube files with LUT_3D_SIZE).');
+      throw new Error('This is a 1D LUT. Editor applies 3D LUTs (.cube files with LUT_3D_SIZE).');
     } else if (/^[-+.\d]/.test(line)) {
       const p = line.split(/\s+/).map(Number);
       if (p.length >= 3 && p.every(Number.isFinite)) values.push(p[0], p[1], p[2]);

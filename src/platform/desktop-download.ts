@@ -75,7 +75,7 @@ function parseRelease(release: GhRelease): LatestInstallers {
     if (/\.(blockmap|yml|yaml)$/i.test(name)) continue;
     if (/^latest/i.test(name)) continue;
     const url = asset.browser_download_url;
-    if (/Setup.*\.exe$/i.test(name) || (/File-Editor.*\.exe$/i.test(name) && !/blockmap/i.test(name))) {
+    if (/Setup.*\.exe$/i.test(name) || (/(File-)?Editor.*\.exe$/i.test(name) && !/blockmap/i.test(name))) {
       const arch = archFromName(name);
       const { label, hint } = describe('windows', arch);
       win.push({ id: `win-${arch}-${name}`, label, hint, url, arch, os: 'windows' });

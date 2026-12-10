@@ -98,14 +98,14 @@ export function LicenseDialog({ onClose, onActivated }: { onClose: () => void; o
       }
     >
       {!bridge ? (
-        <p className="dialog-text">Licenses are for the File Editor desktop app on Windows and macOS. The web version doesn't need one.</p>
+        <p className="dialog-text">Licenses are for the Editor desktop app on Windows and macOS. The web version doesn't need one.</p>
       ) : !state ? (
         <p className="dialog-text">Checking this computer's license…</p>
       ) : active ? (
         <div className="license-card" role="status">
           <BadgeCheck size={28} className="license-ok" aria-hidden />
           <div>
-            <p className="license-title">{justActivated ? 'Activated. Thank you!' : 'File Editor is activated on this computer.'}</p>
+            <p className="license-title">{justActivated ? 'Activated. Thank you!' : 'Editor is activated on this computer.'}</p>
             <p className="dialog-text">
               Licensed to <strong>{state.email}</strong>
               <br />
@@ -166,7 +166,7 @@ export function LicenseDialog({ onClose, onActivated }: { onClose: () => void; o
             </div>
           )}
           <p className="dialog-text">
-            Enter the license key from your purchase email. Every feature works without a license; activating one supports File Editor's development.
+            Enter the license key from your purchase email. Every feature works without a license; activating one supports Editor's development.
           </p>
           <Field label="License key">
             <div className="license-key-input">

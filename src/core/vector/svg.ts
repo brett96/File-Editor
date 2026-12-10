@@ -4,7 +4,7 @@
  * One serialiser draws everything: the editor canvas shows each object by this markup, and a
  * saved or exported file is the same markup for the whole document, so what is on screen is
  * what is written. A saved .svg also carries the document itself (artboards, layers, mesh
- * points, text settings) in a <metadata> element, so File Editor reopens it exactly, while
+ * points, text settings) in a <metadata> element, so Editor reopens it exactly, while
  * every other program just sees a normal SVG. The metadata is trusted only while a checksum
  * of the drawing still matches (see svg-import.ts): once another program edits the file, the
  * drawing wins.

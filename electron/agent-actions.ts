@@ -32,7 +32,7 @@ export interface AgentActionDeps {
 
 type Fail = { ok: false; code: string; error: string };
 const fail = (code: string, error: string): Fail => ({ ok: false, code, error });
-const UNLICENSED = fail('unlicensed', 'The coding agent needs a File Editor license.');
+const UNLICENSED = fail('unlicensed', 'The coding agent needs a Editor license.');
 
 // ── commands ───────────────────────────────────────────────────────────────
 const DEFAULT_TIMEOUT_S = 120;
