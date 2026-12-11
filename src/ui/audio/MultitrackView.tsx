@@ -34,7 +34,7 @@ export function MultitrackView({ store, out, onError, onInfo, active, registerSt
   active: boolean;
   registerStop: (fn: () => void) => () => void;
 }) {
-  useStore(store);
+  const version = useStore(store);
   const [s, setS] = useState<MtSession>(newSession);
   const [past, setPast] = useState<MtSession[]>([]);
   const [future, setFuture] = useState<MtSession[]>([]);
@@ -197,6 +197,28 @@ export function MultitrackView({ store, out, onError, onInfo, active, registerSt
     setSel(c.id);
   };
   const addTrack = () => commit({ ...s, tracks: [...s.tracks, newTrack(s.tracks.length)] });
+
+  // Files asks before removing a file the arrangement uses …
+  useEffect(
+    () =>
+      store.registerUsage((id) => {
+        const n = sRef.current.tracks.reduce((a, t) => a + t.clips.filter((c) => c.fileId === id).length, 0);
+        return n ? `It is used by ${n} clip${n > 1 ? 's' : ''} in the multitrack: ${n > 1 ? 'they' : 'it'} will be removed.` : null;
+      }),
+    [store],
+  );
+  // … and when it is gone its clips go too (from the undo history as well: nothing can bring back a clip of a missing file)
+  useEffect(() => {
+    const gone = (c: MtClip) => !store.file(c.fileId);
+    const has = (x: MtSession) => x.tracks.some((t) => t.clips.some(gone));
+    const strip = (x: MtSession): MtSession => (has(x) ? { ...x, tracks: x.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => !gone(c)) })) } : x);
+    if (has(s)) setS(strip(s));
+    if (past.some(has)) setPast(past.map(strip));
+    if (future.some(has)) setFuture(future.map(strip));
+    const picked = findClip(sel);
+    if (picked && gone(picked.c)) setSel(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
   const removeTrack = (id: string) => {
     const t = s.tracks.find((x) => x.id === id);
     if (t?.clips.length && !window.confirm(`Remove ${t.name} and its ${t.clips.length} clips?`)) return;
@@ -551,6 +573,9 @@ export function MultitrackView({ store, out, onError, onInfo, active, registerSt
             <div className="ap-mt-head-btns">
               <button type="button" className={cx('ap-ms', t.mute && 'is-mute')} onClick={() => updTrack(t.id, { mute: !t.mute })}>M</button>
               <button type="button" className={cx('ap-ms', t.solo && 'is-solo')} onClick={() => updTrack(t.id, { solo: !t.solo })}>S</button>
+              <button type="button" className="ap-icon" aria-label={`Remove ${t.name}`} title="Remove this track" onClick={() => removeTrack(t.id)}>
+                <Trash2 size={12} />
+              </button>
             </div>
           </div>
         ))}

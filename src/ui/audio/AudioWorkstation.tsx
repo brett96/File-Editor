@@ -1,15 +1,16 @@
 /**
  * Audio Pro: a workstation for sound — a sample-accurate waveform editor (Edit), a multitrack
- * arranger and mixer (Multitrack) and a two-deck DJ mixer (DJ). All three work on one session of
- * files (the Files list), so audio flows between them: edit a track, arrange it with others,
- * bounce the arrangement, mix it live against another record, record that mix, edit the
- * recording.
+ * arranger and mixer (Multitrack), a two-deck DJ mixer with a beat player and sample pads (DJ),
+ * and a library of beats and sounds made in any tempo and key (Sounds). All of them work on one
+ * session of files (the Files list), so audio flows between them: make a beat, edit a track,
+ * arrange them, bounce the arrangement, mix it live against another record, record that mix,
+ * edit the recording.
  *
  * Desktop (and dev server) only, like the other pro editors: it holds whole files as 32-bit
  * float PCM in memory, which is fine for a desktop with gigabytes but not for a phone browser.
  */
 import { forwardRef, lazy, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useState, type DragEvent as RDragEvent } from 'react';
-import { AudioLines, Disc3, FilePlus2, Layers, Music2, Pencil, Trash2, Waves } from 'lucide-react';
+import { AudioLines, Disc3, Drum, FilePlus2, Layers, Music2, Pencil, Trash2, Waves } from 'lucide-react';
 import { cx } from '../components';
 import { mediabunny } from '../../core/media/video-engine';
 import { decodeAudio, bufferToData } from '../../core/studio/audio';
@@ -21,8 +22,9 @@ import './audio.css';
 
 const MultitrackView = lazy(() => import('./MultitrackView').then((m) => ({ default: m.MultitrackView })));
 const DjView = lazy(() => import('./DjView').then((m) => ({ default: m.DjView })));
+const SoundsView = lazy(() => import('./SoundsView').then((m) => ({ default: m.SoundsView })));
 
-export type AudioView = 'edit' | 'multitrack' | 'dj';
+export type AudioView = 'edit' | 'multitrack' | 'dj' | 'sounds';
 
 export interface AudioWorkstationHandle {
   stop(): void;
@@ -155,12 +157,15 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
     void addFiles(e.dataTransfer.files);
   };
 
+  /** Removes a file from the session; asks first when that loses work or takes it off a deck or the multitrack. */
   const removeFile = (f: AudioFile) => {
     if (f.primary) {
       onError('The file this tab opened stays in the session (it is what Save writes). Close the tab to close it.');
       return;
     }
-    if (f.dirty && !window.confirm(`Remove ${f.name} from the session? Its edits have not been exported.`)) return;
+    const notes = store.usage(f.id);
+    if (f.dirty && !f.generated) notes.push('Its edits have not been exported (Save as).');
+    if (notes.length && !window.confirm(`Remove ${f.name} from the session?\n\n${notes.map((n) => `• ${n}`).join('\n')}`)) return;
     store.remove(f.id);
   };
 
@@ -184,8 +189,11 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
           <button type="button" role="tab" aria-selected={view === 'multitrack'} className={cx(view === 'multitrack' && 'is-active')} onClick={() => show('multitrack')} title="Arrange files on tracks, mix with faders, pan, EQ, sends; bounce to a new file">
             <Layers size={15} /> Multitrack
           </button>
-          <button type="button" role="tab" aria-selected={view === 'dj'} className={cx(view === 'dj' && 'is-active')} onClick={() => show('dj')} title="Two decks, sync, key lock, hot cues, loops, EQ, filter, crossfader, FX, record the mix">
+          <button type="button" role="tab" aria-selected={view === 'dj'} className={cx(view === 'dj' && 'is-active')} onClick={() => show('dj')} title="Two decks, sync, key lock, hot cues, loops, EQ, filter, crossfader, FX, beats and sample pads, record the mix">
             <Disc3 size={15} /> DJ
+          </button>
+          <button type="button" role="tab" aria-selected={view === 'sounds'} className={cx(view === 'sounds' && 'is-active')} onClick={() => show('sounds')} title="Beats (house, hip-hop, trap, dubstep, drum & bass …), wubs and basses, DJ effects, computer sounds and backgrounds, made in any tempo and key">
+            <Drum size={15} /> Sounds
           </button>
         </div>
         <span className="ap-spacer" />
@@ -226,7 +234,18 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
                   e.dataTransfer.effectAllowed = 'copy';
                 }}
                 onClick={() => store.setActive(f.id)}
-                title={view === 'edit' ? 'Edit this file' : 'Drag onto a track or deck'}
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Delete' || e.key === 'Backspace') {
+                    e.preventDefault();
+                    removeFile(f);
+                  } else if (e.key === 'F2') {
+                    e.preventDefault();
+                    setRenaming(f.id);
+                  } else if (e.key === 'Enter') store.setActive(f.id);
+                }}
+                title={`${view === 'edit' ? 'Edit this file' : 'Drag onto a track or deck'} · Delete removes it from the session · F2 renames it`}
               >
                 <Music2 size={14} className="ap-file-icon" />
                 <div className="ap-file-main">
@@ -265,7 +284,7 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
                     <Pencil size={12} />
                   </button>
                   {!f.primary && (
-                    <button type="button" className="ap-icon" aria-label={`Remove ${f.name}`} onClick={(e) => {
+                    <button type="button" className="ap-icon ap-file-remove" aria-label={`Remove ${f.name}`} title="Remove from the session (Delete)" onClick={(e) => {
                       e.stopPropagation();
                       removeFile(f);
                     }}>
@@ -277,7 +296,7 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
             ))}
           </ul>
           {!store.files.length && !loading && <p className="ap-hint">Drop audio or video files here, or press Add.</p>}
-          <p className="ap-hint ap-files-foot">Session files live in memory until exported (Save as). Recordings and bounces appear here.</p>
+          <p className="ap-hint ap-files-foot">Session files live in memory until exported (Save as). Recordings, bounces and sounds made in Sounds appear here; the bin (or Delete) removes one.</p>
         </aside>
 
         <section className="ap-view">
@@ -294,7 +313,14 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
           {visited.has('dj') && (
             <div className="ap-view-pane" hidden={view !== 'dj'}>
               <Suspense fallback={<div className="ap-empty"><span className="spinner" /> Loading the decks…</div>}>
-                <DjView store={store} out={out} onError={onError} onInfo={onInfo} active={active && view === 'dj'} registerStop={registerStop} />
+                <DjView store={store} out={out} onError={onError} onInfo={onInfo} active={active && view === 'dj'} registerStop={registerStop} showView={show} />
+              </Suspense>
+            </div>
+          )}
+          {visited.has('sounds') && (
+            <div className="ap-view-pane" hidden={view !== 'sounds'}>
+              <Suspense fallback={<div className="ap-empty"><span className="spinner" /> Loading the sound library…</div>}>
+                <SoundsView store={store} out={out} onError={onError} onInfo={onInfo} active={active && view === 'sounds'} registerStop={registerStop} showView={show} />
               </Suspense>
             </div>
           )}

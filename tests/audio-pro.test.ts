@@ -308,4 +308,41 @@ describe('DJ deck engine', () => {
     expect(d.position / SR).toBeGreaterThan(1.1);
     expect(d.position / SR).toBeLessThan(1.3);
   });
+
+  it('with key lock, the heard position moves smoothly while the read position jumps a grain at a time', () => {
+    const tone = sine(220, 4).channels[0];
+    const d = new DeckCore(SR);
+    d.load(tone, tone);
+    d.setKeylock(true);
+    d.tempo = 1.1;
+    d.play();
+    const L = new Float32Array(128);
+    const R = new Float32Array(128);
+    let worst = 0;
+    let stepped = 0;
+    let last = d.heard();
+    let lastPos = d.position;
+    for (let k = 0; k < 400; k++) {
+      d.render(L, R, 128);
+      const h = d.heard();
+      if (k > 0) worst = Math.max(worst, Math.abs(h - last - 128 * 1.1));
+      if (d.position - lastPos > 128 * 1.1 * 2) stepped++;
+      last = h;
+      lastPos = d.position;
+    }
+    expect(stepped).toBeGreaterThan(10); // the read position moves in grains…
+    expect(worst).toBeLessThan(0.01); // …what is heard moves 128 × tempo every block
+    // pausing and playing again carries on from what was heard, not from the read position
+    d.pause();
+    d.render(L, R, 128);
+    const at = d.heard();
+    d.play();
+    expect(d.position).toBeCloseTo(at, 3);
+    // at the end of the track, play starts it again from the top
+    d.seek(d.length - 1000);
+    for (let k = 0; k < 40 && d.playing; k++) d.render(L, R, 128);
+    expect(d.ended).toBe(true);
+    d.play();
+    expect(d.position).toBe(0);
+  });
 });

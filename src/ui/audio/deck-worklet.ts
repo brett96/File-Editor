@@ -4,10 +4,14 @@
  *   'fe-deck'      one deck: DeckCore renders 128 frames at a time, controlled by messages
  *                  (load, play, pause, seek, tempo, bend, scratch, keylock, loop); reports its
  *                  position ~190 times a second so the waveform and sync read the real play head.
+ *   'fe-sampler'   the beat and the sample pads (SamplerCore) on a clock of their own or locked
+ *                  to a deck; two stereo outputs (0 the beat, 1 the pads); reports ~45 times a
+ *                  second (beat lights, pad lights, the step under the play head).
  *   'fe-recorder'  copies its input to the main thread in chunks while recording (the DJ mix
  *                  recorder), and passes the input through.
  */
 import { DeckCore, type DeckLoop } from '../../core/audio/deck-core';
+import { SamplerCore, type SamplerSound, type SamplerState } from '../../core/audio/sampler-core';
 
 // The AudioWorkletGlobalScope is not in TypeScript's libs: the little of it used here.
 declare const sampleRate: number;
@@ -31,17 +35,39 @@ export type DeckMessage =
 
 export interface DeckReport {
   type: 'pos';
+  /** where the next sample out comes from (frames of the track): what is heard, moving smoothly */
   position: number;
   playing: boolean;
   speed: number;
-  /** context time of this report */
+  /** a hand is on the platter */
+  scratching: boolean;
+  /** the context time `position` refers to: when that sample is played (the end of the last block made) */
   time: number;
   ended: boolean;
+}
+
+export type SamplerMessage =
+  | { type: 'beat'; sound: SamplerSound | null }
+  | { type: 'beat-play'; on: boolean }
+  | { type: 'pad'; slot: number; sound: SamplerSound | null }
+  | { type: 'trigger'; slot: number; quantize: boolean }
+  | { type: 'stop-pads' }
+  | { type: 'stop' }
+  | { type: 'tempo'; bpm: number }
+  | { type: 'sync'; beat: number; bps: number; time: number }
+  | { type: 'free' };
+
+export interface SamplerReport extends SamplerState {
+  type: 'state';
+  /** the context time `beat` refers to (the end of the last block made) */
+  time: number;
 }
 
 class DeckProcessor extends AudioWorkletProcessor {
   private core = new DeckCore(sampleRate, 128);
   private blocks = 0;
+  /** the context time the core's state refers to: the end of the last block it made */
+  private at = currentTime;
 
   constructor() {
     super();
@@ -83,7 +109,7 @@ class DeckProcessor extends AudioWorkletProcessor {
 
   private report() {
     const c = this.core;
-    const r: DeckReport = { type: 'pos', position: c.position, playing: c.playing, speed: c.speed, time: currentTime, ended: c.ended };
+    const r: DeckReport = { type: 'pos', position: c.heard(), playing: c.playing, speed: c.speed, scratching: c.scratch !== null, time: this.at, ended: c.ended };
     c.ended = false;
     this.port.postMessage(r);
   }
@@ -93,7 +119,68 @@ class DeckProcessor extends AudioWorkletProcessor {
     const L = out[0];
     const R = out[1] ?? out[0];
     this.core.render(L, R, L.length);
+    this.at = currentTime + L.length / sampleRate;
     if (++this.blocks % 2 === 0 || this.core.ended) this.report();
+    return true;
+  }
+}
+
+class SamplerProcessor extends AudioWorkletProcessor {
+  private core = new SamplerCore(sampleRate);
+  private blocks = 0;
+  /** the context time the core's state refers to: the end of the last block it made */
+  private at = currentTime;
+
+  constructor() {
+    super();
+    this.port.onmessage = (e: MessageEvent<SamplerMessage>) => {
+      const m = e.data;
+      const c = this.core;
+      switch (m.type) {
+        case 'beat':
+          c.setBeat(m.sound);
+          break;
+        case 'beat-play':
+          c.playBeat(m.on);
+          break;
+        case 'pad':
+          c.setPad(m.slot, m.sound);
+          break;
+        case 'trigger':
+          c.trigger(m.slot, m.quantize);
+          break;
+        case 'stop-pads':
+          c.stopPads();
+          break;
+        case 'stop':
+          c.stopAll();
+          break;
+        case 'tempo':
+          c.setTempo(m.bpm);
+          break;
+        case 'sync':
+          c.follow({ beat: m.beat, bps: m.bps, time: m.time });
+          return; // ~45 a second: no report for each
+        case 'free':
+          c.follow(null);
+          break;
+      }
+      this.report();
+    };
+  }
+
+  private report() {
+    const r: SamplerReport = { type: 'state', ...this.core.state(), time: this.at };
+    this.port.postMessage(r);
+  }
+
+  process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    const a = outputs[0];
+    const b = outputs[1];
+    const n = a[0].length;
+    this.core.render([a[0], a[1] ?? new Float32Array(n), b[0], b[1] ?? new Float32Array(n)], n, currentTime);
+    this.at = currentTime + n / sampleRate;
+    if (++this.blocks % 8 === 0) this.report();
     return true;
   }
 }
@@ -146,4 +233,5 @@ class RecorderProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor('fe-deck', DeckProcessor as unknown as new () => AudioWorkletProcessor);
+registerProcessor('fe-sampler', SamplerProcessor as unknown as new () => AudioWorkletProcessor);
 registerProcessor('fe-recorder', RecorderProcessor as unknown as new () => AudioWorkletProcessor);

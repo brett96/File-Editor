@@ -12,6 +12,16 @@ import type { AudioData } from '../../core/studio/dsp';
 import { EditHistory, frames } from '../../core/audio/edit';
 import { peakPyramid, type KeyResult, type PeakLevel, type TempoResult } from '../../core/audio/analysis';
 import type { Marker } from '../../core/audio/wav';
+import type { BeatPattern } from '../../core/audio/beats';
+
+/** A DJ sample pad: a library sound and its settings (rendered in the decks' tempo and key). */
+export interface PadSlot {
+  soundId: string;
+  values: Record<string, number | string>;
+}
+
+/** What the Sounds view opens next (the DJ's Edit buttons). */
+export type SoundsRequest = { kind: 'beat'; pattern: BeatPattern } | { kind: 'sound'; soundId: string; values?: Record<string, number | string> };
 
 export interface AudioFile {
   id: string;
@@ -27,6 +37,8 @@ export interface AudioFile {
   /** the file that was opened (Save writes it back) */
   primary?: boolean;
   dirty: boolean;
+  /** made in Sounds and not edited since (it can be made again): removed without asking */
+  generated?: boolean;
 }
 
 let idSeq = 1;
@@ -40,6 +52,13 @@ export class AudioStore {
   private pyramids = new Map<string, { rev: number; levels: PeakLevel[][] }>();
   /** a change to any file's audio (the shell marks the document dirty) */
   onEdit: (() => void) | null = null;
+  /** the DJ sampler's beat */
+  djBeat: BeatPattern | null = null;
+  /** the DJ's eight sample pads and the user's saved beats (null until library.ts loads them) */
+  pads: (PadSlot | null)[] | null = null;
+  userBeats: BeatPattern[] = [];
+  soundsRequest: SoundsRequest | null = null;
+  private usageFns = new Set<(fileId: string) => string | null>();
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -95,6 +114,16 @@ export class AudioStore {
     this.emit();
   }
 
+  /** A view says where it uses files ("on deck A", "in 3 multitrack clips"); removing one asks first. */
+  registerUsage(fn: (fileId: string) => string | null): () => void {
+    this.usageFns.add(fn);
+    return () => void this.usageFns.delete(fn);
+  }
+
+  usage(fileId: string): string[] {
+    return [...this.usageFns].map((fn) => fn(fileId)).filter((u): u is string => !!u);
+  }
+
   setActive(id: string) {
     this.activeId = id;
     this.emit();
@@ -111,6 +140,8 @@ export class AudioStore {
     // tempo / key may no longer hold for the edited audio
     if (markDirty) {
       f.dirty = true;
+      // edited, a sound from Sounds is work that cannot simply be made again
+      f.generated = false;
       this.onEdit?.();
     }
     this.emit();

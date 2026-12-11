@@ -6,10 +6,11 @@
  * phase, then follows the other deck), CDJ-style cue, four hot cues, beat loops, quantize.
  * Mixer: trim, 3-band isolator EQ with kills, filter, beat FX (echo / reverb), channel faders,
  * crossfader curves, headphone cue (split), master limiter and meters, and a mix recorder whose
- * takes land in Files.
+ * takes land in Files. Below them, a beat player and eight sample pads (DjSampler) in time with
+ * the decks. A track can be ejected from its deck; removing it from Files ejects it too.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { Circle, Headphones, Link2, Lock, Pause, Play, Square } from 'lucide-react';
+import { Circle, Eject, Headphones, Link2, Lock, Pause, Play, Square } from 'lucide-react';
 import { cx } from '../components';
 import { compatibleKeys, keyOf, type KeyResult } from '../../core/audio/analysis';
 import { frames } from '../../core/audio/edit';
@@ -17,6 +18,8 @@ import { analyzeAudio } from './analyze';
 import { DjMixer, EQ_KILL_DB, toRate, type FxKind, type XfCurve } from './dj-engine';
 import { Fader, Knob, Meter, useFrame, type MeterHandle } from './controls';
 import { analyserPeakDb, dbText, formatClock, useStore, type AudioOut, type AudioStore } from './store';
+import { DjSampler, type SamplerDeck } from './DjSampler';
+import type { AudioView } from './AudioWorkstation';
 
 type Bands = { data: Float32Array; buckets: number; bucketSec: number };
 
@@ -76,21 +79,43 @@ const blankDeck = (): DeckState => ({
   pfl: false,
 });
 
+/** The mixer settings stay on a deck when its track changes; the track's own state does not. */
+const keepMixer = (d: DeckState): Partial<DeckState> => ({
+  trim: d.trim,
+  eq: d.eq,
+  filter: d.filter,
+  fx: d.fx,
+  fxAmount: d.fxAmount,
+  fxBeats: d.fxBeats,
+  fader: d.fader,
+  pfl: d.pfl,
+  keylock: d.keylock,
+  range: d.range,
+});
+
+/** The key as it is heard: without key lock the tempo fader moves it too. */
+const heardKey = (d: DeckState): KeyResult | null => {
+  if (!d.key) return null;
+  const shift = d.keylock ? 0 : Math.round(12 * Math.log2(d.tempo));
+  return shift ? keyOf(d.key.tonic + shift, d.key.mode) : d.key;
+};
+
 const HOT_COLORS = ['#ff5d5d', '#ffb347', '#4fd18b', '#5aa9ff'];
 const LOOP_BEATS = [1, 2, 4, 8, 16];
 const bandCache = new Map<string, Bands>();
 const eqFmt = (v: number) => (v <= EQ_KILL_DB ? 'Kill' : `${dbText(v)} dB`);
 const filterFmt = (v: number) => (Math.abs(v) < 0.03 ? 'Off' : v < 0 ? `LP ${Math.round(-v * 100)}` : `HP ${Math.round(v * 100)}`);
 
-export function DjView({ store, out, onError, onInfo, active, registerStop }: {
+export function DjView({ store, out, onError, onInfo, active, registerStop, showView }: {
   store: AudioStore;
   out: AudioOut;
   onError: (msg: string) => void;
   onInfo: (msg: string) => void;
   active: boolean;
   registerStop: (fn: () => void) => () => void;
+  showView: (v: AudioView) => void;
 }) {
-  useStore(store);
+  const version = useStore(store);
   const [mixer, setMixer] = useState<DjMixer | null>(null);
   const [decks, setDecks] = useState<[DeckState, DeckState]>(() => [blankDeck(), blankDeck()]);
   const decksRef = useRef(decks);
@@ -104,6 +129,9 @@ export function DjView({ store, out, onError, onInfo, active, registerStop }: {
   const [recording, setRecording] = useState<number | null>(null);
   const meters = useRef<(MeterHandle | null)[]>([null, null, null, null]);
   const scratch = useMemo(() => new Float32Array(1024), []);
+  const padKeys = useRef<((key: string) => boolean) | null>(null);
+  /** per deck: a load or eject since an eject's delayed unload was scheduled cancels it */
+  const deckSeq = useRef([0, 0]);
 
   // ── the engine ──
   useEffect(() => {
@@ -172,15 +200,59 @@ export function DjView({ store, out, onError, onInfo, active, registerStop }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [decks[0].tempo, decks[1].tempo, decks[0].bpm, decks[1].bpm, decks[0].sync, decks[1].sync]);
 
-  const stopAll = () => mixer?.decks.forEach((d) => d.send({ type: 'pause' }));
+  const stopAll = () => {
+    mixer?.decks.forEach((d) => d.send({ type: 'pause' }));
+    mixer?.sampler.send({ type: 'stop' });
+  };
   useEffect(() => registerStop(stopAll));
+
+  // Files asks before removing a track that is on a deck
+  useEffect(
+    () =>
+      store.registerUsage((id) => {
+        const on = ([0, 1] as const).filter((i) => decksRef.current[i].fileId === id);
+        if (!on.length) return null;
+        const playing = on.some((i) => decksRef.current[i].playing);
+        return `It is loaded on deck ${on.map((i) => (i ? 'B' : 'A')).join(' and ')}${playing ? ' and playing' : ''}: it will be ejected.`;
+      }),
+    [store],
+  );
 
   // ── loading ──
   const sr = mixer?.ctx.sampleRate ?? 48000;
+  /** Empties a deck (its mixer settings stay). */
+  const doEject = (i: number) => {
+    const ch = mixer?.decks[i];
+    if (ch) {
+      ch.send({ type: 'pause' });
+      ch.send({ type: 'loop', value: null });
+      // after the pause has faded out (no click), the track's memory is let go (unless a track was loaded since)
+      const seq = ++deckSeq.current[i];
+      window.setTimeout(() => {
+        if (deckSeq.current[i] === seq) ch.send({ type: 'load', L: new Float32Array(0), R: new Float32Array(0) });
+      }, 40);
+    }
+    upd(i, { ...blankDeck(), ...keepMixer(decksRef.current[i]) });
+  };
+  const eject = (i: number) => {
+    const d = decksRef.current[i];
+    if (!d.fileId) return;
+    if (d.playing && !window.confirm(`Deck ${i ? 'B' : 'A'} is playing ${d.name}. Eject it?`)) return;
+    doEject(i);
+  };
+  // a track removed from Files leaves its deck
+  useEffect(() => {
+    decksRef.current.forEach((d, i) => {
+      if (d.fileId && !d.loading && !store.file(d.fileId)) doEject(i);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+
   const load = async (i: number, fileId: string) => {
     const f = store.file(fileId);
     if (!f || !mixer) return;
     if (decks[i].playing && !window.confirm(`Deck ${i ? 'B' : 'A'} is playing. Load ${f.name} anyway?`)) return;
+    deckSeq.current[i]++;
     upd(i, { loading: true });
     try {
       const data = await toRate(f.data, mixer.ctx.sampleRate);
@@ -203,21 +275,15 @@ export function DjView({ store, out, onError, onInfo, active, registerStop }: {
         }
         store.emit();
       }
+      // removed from Files while it was loading
+      if (!store.file(f.id)) {
+        doEject(i);
+        return;
+      }
       const fb = f.tempo?.firstBeat ?? 0;
-      const prev = decksRef.current[i];
       upd(i, {
         ...blankDeck(),
-        // the mixer settings stay; the track's own state is new
-        trim: prev.trim,
-        eq: prev.eq,
-        filter: prev.filter,
-        fx: prev.fx,
-        fxAmount: prev.fxAmount,
-        fxBeats: prev.fxBeats,
-        fader: prev.fader,
-        pfl: prev.pfl,
-        keylock: prev.keylock,
-        range: prev.range,
+        ...keepMixer(decksRef.current[i]),
         fileId: f.id,
         name: f.name,
         length,
@@ -489,6 +555,11 @@ export function DjView({ store, out, onError, onInfo, active, registerStop }: {
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (!e.shiftKey && !(e.target as HTMLElement).closest('[role="slider"]') && padKeys.current?.(k)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const map: Record<string, () => void> = {
       q: () => playPause(0),
       w: () => cue(0),
@@ -509,13 +580,15 @@ export function DjView({ store, out, onError, onInfo, active, registerStop }: {
     e.stopPropagation();
   };
 
+  const samplerDeck = (d: DeckState): SamplerDeck => ({ loaded: !!d.fileId && !d.loading, bpm: d.bpm, tempo: d.tempo, firstBeat: d.firstBeat, key: heardKey(d) });
+  const samplerDecks: [SamplerDeck, SamplerDeck] = [samplerDeck(decks[0]), samplerDeck(decks[1])];
+
   const deckPanel = (i: 0 | 1) => {
     const d = decks[i];
     const o = decks[1 - i];
     const shift = d.keylock ? 0 : Math.round(12 * Math.log2(d.tempo));
-    const key = d.key ? (shift ? keyOf(d.key.tonic + shift, d.key.mode) : d.key) : null;
-    const oShift = o.keylock ? 0 : Math.round(12 * Math.log2(o.tempo));
-    const oKey = o.key ? (oShift ? keyOf(o.key.tonic + oShift, o.key.mode) : o.key) : null;
+    const key = heardKey(d);
+    const oKey = heardKey(o);
     const harmonic = key && oKey ? compatibleKeys(key.camelot).includes(oKey.camelot) : null;
     const pct = (d.tempo - 1) * 100;
     return (
@@ -536,10 +609,15 @@ export function DjView({ store, out, onError, onInfo, active, registerStop }: {
         <div className="ap-deck-head">
           <span className="ap-deck-letter">{i ? 'B' : 'A'}</span>
           <div className="ap-deck-title">
-            <select className="ap-deck-load" value={d.fileId ?? ''} onChange={(e) => e.target.value && void load(i, e.target.value)} aria-label={`Load a track on deck ${i ? 'B' : 'A'}`}>
-              <option value="">{d.loading ? 'Loading…' : store.files.length ? 'Load a track (or drag one here)' : 'Add files first'}</option>
-              {store.files.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-            </select>
+            <div className="ap-deck-loadrow">
+              <select className="ap-deck-load" value={d.fileId ?? ''} onChange={(e) => e.target.value && void load(i, e.target.value)} aria-label={`Load a track on deck ${i ? 'B' : 'A'}`}>
+                <option value="">{d.loading ? 'Loading…' : store.files.length ? 'Load a track (or drag one here)' : 'Add files first'}</option>
+                {store.files.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select>
+              <button type="button" className="ap-icon ap-eject" disabled={!d.fileId} onClick={() => eject(i)} aria-label={`Eject deck ${i ? 'B' : 'A'}`} title="Eject: take the track off this deck (it stays in Files)">
+                <Eject size={14} />
+              </button>
+            </div>
             <span className="ap-deck-time" ref={timeRefs[i]} />
           </div>
           <div className="ap-deck-bpm" title="Tempo now (track tempo × tempo fader)">
@@ -719,10 +797,20 @@ export function DjView({ store, out, onError, onInfo, active, registerStop }: {
               <option value="cut">Cut</option>
             </select>
           </div>
-          <p className="ap-hint ap-dj-keys">Q/W/E play·cue·sync A · P/O/I B · 1–4 / 7–0 hot cues · ←/→ crossfader</p>
+          <p className="ap-hint ap-dj-keys">Q/W/E play·cue·sync A · P/O/I B · 1–4 / 7–0 hot cues · ←/→ crossfader · Z–, pads</p>
         </div>
         {deckPanel(1)}
       </div>
+      <DjSampler
+        store={store}
+        mixer={mixer}
+        decks={samplerDecks}
+        active={active}
+        quantize={quantize}
+        onError={onError}
+        showView={showView}
+        keyRef={padKeys}
+      />
     </div>
   );
 }

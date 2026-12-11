@@ -7,12 +7,17 @@
  *   → master → limiter → recorder → speakers
  *   pre-fader (after FX) → cue (headphone) bus
  *
+ *   sampler (AudioWorklet: SamplerCore) → beat: filter → level ┐
+ *                                       → pads: level ─────────┴→ master (not through the
+ *   crossfader: the beat and the pads stay up whichever deck is live) and → cue bus
+ *
  * With one stereo output there is no separate headphone jack, so "split cue" puts the master
  * (mono) on the left channel and the cue bus (mono) on the right: one Y-cable / split headset
  * gives the DJ the classic pre-listen without a second sound card.
  */
 import workletUrl from './deck-worklet.ts?worker&url';
-import type { DeckMessage, DeckReport } from './deck-worklet';
+import type { DeckMessage, DeckReport, SamplerMessage, SamplerReport } from './deck-worklet';
+import type { SamplerSound } from '../../core/audio/sampler-core';
 import { roomImpulse } from '../../core/audio/effects';
 import type { AudioData } from '../../core/studio/dsp';
 
@@ -48,12 +53,22 @@ function lr4(ctx: BaseAudioContext, type: 'lowpass' | 'highpass', f: number): [A
   return [a, b];
 }
 
+/** The one-knob filter: −1 … 1 → [low-pass, high-pass] cut-offs (left of centre a low-pass sweeps down, right a high-pass up). */
+export function filterFreqs(v: number, sampleRate: number): [number, number] {
+  const dead = 0.03;
+  const lpF = v < -dead ? 20000 * Math.pow(60 / 20000, (-v - dead) / (1 - dead)) : 22000;
+  const hpF = v > dead ? 15 * Math.pow(9000 / 15, (v - dead) / (1 - dead)) : 10;
+  return [Math.min(lpF, sampleRate / 2 - 100), hpF];
+}
+
 export class DeckChannel {
   readonly node: AudioWorkletNode;
   readonly meter: AnalyserNode;
   /** the latest report from the audio thread */
-  report: DeckReport = { type: 'pos', position: 0, playing: false, speed: 0, time: 0, ended: false };
+  report: DeckReport = { type: 'pos', position: 0, playing: false, speed: 0, scratching: false, time: 0, ended: false };
   onReport: ((r: DeckReport) => void) | null = null;
+  /** the mixer's own listener (the sampler's clock) */
+  tap: ((r: DeckReport) => void) | null = null;
   private trim: GainNode;
   private bands: GainNode[];
   private lp: BiquadFilterNode;
@@ -69,6 +84,7 @@ export class DeckChannel {
     this.node = new AudioWorkletNode(ctx, 'fe-deck', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     this.node.port.onmessage = (e: MessageEvent<DeckReport>) => {
       this.report = e.data;
+      this.tap?.(e.data);
       this.onReport?.(e.data);
     };
     this.trim = ctx.createGain();
@@ -144,10 +160,8 @@ export class DeckChannel {
   }
   /** −1 … 1: left of centre a low-pass sweeps down, right of centre a high-pass sweeps up */
   setFilter(v: number) {
-    const dead = 0.03;
-    const lpF = v < -dead ? 20000 * Math.pow(60 / 20000, (-v - dead) / (1 - dead)) : 22000;
-    const hpF = v > dead ? 15 * Math.pow(9000 / 15, (v - dead) / (1 - dead)) : 10;
-    this.ramp(this.lp.frequency, Math.min(lpF, this.ctx.sampleRate / 2 - 100));
+    const [lpF, hpF] = filterFreqs(v, this.ctx.sampleRate);
+    this.ramp(this.lp.frequency, lpF);
     this.ramp(this.hp.frequency, hpF);
   }
   setFx(kind: FxKind, amount: number, beats: number, bpm: number) {
@@ -172,6 +186,96 @@ export class DeckChannel {
   }
 }
 
+/**
+ * The beat and the eight pads: one sampler node with two stereo outputs. In the DJ mixer it
+ * feeds the master and the cue bus; the Sounds view uses one on its own to preview.
+ */
+export class SamplerChannel {
+  readonly node: AudioWorkletNode;
+  readonly meter: AnalyserNode;
+  report: SamplerReport = { type: 'state', beat: 0, bps: 2, beatOn: false, pads: 0, time: 0 };
+  onReport: ((r: SamplerReport) => void) | null = null;
+  private beatGain: GainNode;
+  private padGain: GainNode;
+  private lp: BiquadFilterNode;
+  private hp: BiquadFilterNode;
+  private sum: GainNode;
+  private cue: GainNode | null = null;
+
+  constructor(readonly ctx: AudioContext, out: AudioNode, cueBus: AudioNode | null = null) {
+    this.node = new AudioWorkletNode(ctx, 'fe-sampler', { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 2] });
+    this.node.port.onmessage = (e: MessageEvent<SamplerReport>) => {
+      this.report = e.data;
+      this.onReport?.(e.data);
+    };
+    this.lp = biquad(ctx, 'lowpass', 22000, 1.2);
+    this.hp = biquad(ctx, 'highpass', 10, 1.2);
+    this.beatGain = ctx.createGain();
+    this.padGain = ctx.createGain();
+    this.sum = ctx.createGain();
+    this.node.connect(this.lp, 0).connect(this.hp).connect(this.beatGain).connect(this.sum);
+    this.node.connect(this.padGain, 1).connect(this.sum);
+    this.sum.connect(out);
+    this.meter = ctx.createAnalyser();
+    this.meter.fftSize = 1024;
+    this.sum.connect(this.meter);
+    if (cueBus) {
+      this.cue = ctx.createGain();
+      this.cue.gain.value = 0;
+      this.sum.connect(this.cue).connect(cueBus);
+    }
+  }
+
+  send(m: SamplerMessage, transfer: Transferable[] = []) {
+    this.node.port.postMessage(m, transfer);
+  }
+
+  /** Hands a sound to the audio thread (copies: the caller keeps its own). */
+  static sound(a: AudioData, loop: boolean, beats: number): { sound: SamplerSound; transfer: Transferable[] } {
+    const L = a.channels[0].slice();
+    const R = (a.channels[1] ?? a.channels[0]).slice();
+    return { sound: { L, R, rate: a.sampleRate, loop, beats }, transfer: [L.buffer, R.buffer] };
+  }
+
+  setBeat(a: AudioData | null, beats = 0) {
+    if (!a) return this.send({ type: 'beat', sound: null });
+    const { sound, transfer } = SamplerChannel.sound(a, true, beats);
+    this.send({ type: 'beat', sound }, transfer);
+  }
+
+  setPad(slot: number, a: AudioData | null, loop = false, beats = 0) {
+    if (!a) return this.send({ type: 'pad', slot, sound: null });
+    const { sound, transfer } = SamplerChannel.sound(a, loop, beats);
+    this.send({ type: 'pad', slot, sound }, transfer);
+  }
+
+  private ramp(p: AudioParam, v: number) {
+    p.setTargetAtTime(v, this.ctx.currentTime, 0.012);
+  }
+  /** 0 … 1 (a fader's square law) */
+  setBeatLevel(v: number) {
+    this.ramp(this.beatGain.gain, v * v);
+  }
+  setPadLevel(v: number) {
+    this.ramp(this.padGain.gain, v * v);
+  }
+  setBeatFilter(v: number) {
+    const [lpF, hpF] = filterFreqs(v, this.ctx.sampleRate);
+    this.ramp(this.lp.frequency, lpF);
+    this.ramp(this.hp.frequency, hpF);
+  }
+  setCue(on: boolean) {
+    if (this.cue) this.ramp(this.cue.gain, on ? 1 : 0);
+  }
+
+  dispose() {
+    this.send({ type: 'stop' });
+    this.node.port.onmessage = null;
+    this.node.disconnect();
+    this.sum.disconnect();
+  }
+}
+
 /** Crossfader gains for x in −1 (A) … 1 (B). */
 export function crossfade(x: number, curve: XfCurve): [number, number] {
   const t = (Math.max(-1, Math.min(1, x)) + 1) / 2;
@@ -182,6 +286,10 @@ export function crossfade(x: number, curve: XfCurve): [number, number] {
 
 export class DjMixer {
   readonly decks: [DeckChannel, DeckChannel];
+  readonly sampler: SamplerChannel;
+  /** the deck the sampler's clock follows, with its track's beat grid */
+  private follow: { deck: number; bpm: number; firstBeat: number } | null = null;
+  private clockTick = 0;
   readonly masterMeter: AnalyserNode;
   readonly masterMeterR: AnalyserNode;
   private master: GainNode;
@@ -217,6 +325,27 @@ export class DjMixer {
     this.out = ctx.createGain();
     this.rec.connect(this.out).connect(ctx.destination);
     this.decks = [new DeckChannel(ctx, this.master, this.cueBus), new DeckChannel(ctx, this.master, this.cueBus)];
+    this.sampler = new SamplerChannel(ctx, this.master, this.cueBus);
+    this.decks.forEach((d, i) => (d.tap = (r) => this.clockFrom(i, r)));
+  }
+
+  /**
+   * Locks the sampler's clock to a deck's beat grid (track tempo and first beat, seconds), or
+   * lets it run on its own. `bpm` is the tempo it runs at whenever the deck is not playing.
+   */
+  followDeck(f: { deck: number; bpm: number; firstBeat: number } | null, bpm: number) {
+    this.follow = f;
+    this.sampler.send({ type: 'tempo', bpm });
+    if (!f) this.sampler.send({ type: 'free' });
+  }
+
+  /** Passes a followed deck's beat to the sampler (every 4th report, ~45 a second) while it plays normally. */
+  private clockFrom(i: number, r: DeckReport) {
+    const f = this.follow;
+    if (!f || f.deck !== i || !r.playing || r.scratching || r.speed < 0.5 || r.speed > 2 || ++this.clockTick % 4) return;
+    const spb = 60 / f.bpm;
+    // the report's position is the sample played at `time`
+    this.sampler.send({ type: 'sync', beat: (r.position / this.ctx.sampleRate - f.firstBeat) / spb, bps: r.speed / spb, time: r.time });
   }
 
   static async create(ctx: AudioContext): Promise<DjMixer> {
@@ -294,6 +423,7 @@ export class DjMixer {
       d.send({ type: 'pause' });
       d.dispose();
     }
+    this.sampler.dispose();
     this.rec.disconnect();
     this.out.disconnect();
     this.split?.merger.disconnect();

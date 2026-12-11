@@ -233,6 +233,10 @@ export class Wsola {
   private olaR: Float32Array;
   /** samples of the OLA buffer ready to output */
   private ready = 0;
+  /** output samples made but not given out yet (the current grain's rest) */
+  get buffered(): number {
+    return this.ready;
+  }
   private prev = -1;
   private ref: Float32Array;
 

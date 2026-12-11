@@ -69,6 +69,20 @@ export class DeckCore {
     return this.playing ? this.tempo * this.bend : 0;
   }
 
+  /**
+   * Where the next sample out comes from, in frames of the track. With key lock the read
+   * position runs ahead of the sound in whole grains (steps of ~23 ms); this one moves smoothly
+   * with what is heard, so the waveform, Sync and the beat clock are not thrown about by the steps.
+   */
+  heard(): number {
+    if (!this.keylock || this.scratch !== null) return this.position;
+    let p = this.position - this.wsola.buffered * this.tempo * this.bend;
+    // the read position has wrapped to the start of a loop while its end is still being heard
+    const lp = this.loop;
+    if (lp && p < lp.start && this.position >= lp.start && this.position < lp.end) p += lp.end - lp.start;
+    return Math.max(0, p);
+  }
+
   /** Changes made while sound is playing go through a short fade out and back in (no click). */
   private later(fn: () => void) {
     if (this.audible()) this.pending.push(fn);
@@ -84,7 +98,10 @@ export class DeckCore {
 
   play() {
     if (this.playing || !this.length) return;
+    // from the top after the end; otherwise from what was heard last (with key lock the read
+    // position ran up to a grain ahead)
     if (this.position >= this.length - 1) this.position = 0;
+    else this.position = this.heard();
     this.playing = true;
     this.ended = false;
     this.fadeIn = true;
