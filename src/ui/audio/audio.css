@@ -843,6 +843,17 @@
 .ap-clip-props input {
   width: 56px;
 }
+.ap-clip-props .ap-time-input {
+  width: 84px;
+  font-variant-numeric: tabular-nums;
+}
+.ap-time-input[aria-invalid='true'] {
+  outline: 1px solid #ff6b6b;
+}
+.ap-grid-select {
+  font-size: 11.5px;
+  max-width: 92px;
+}
 .ap-mt-arrange {
   flex: 1;
   display: flex;
@@ -1041,6 +1052,55 @@
   pointer-events: none;
   z-index: 5;
 }
+/* while dragging: the target an edge stuck to (the playhead or another clip's edge) … */
+.ap-mt-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-left: 1px dashed #ffd166;
+  pointer-events: none;
+  z-index: 6;
+}
+/* … and where the clip or edge is, on the ruler */
+.ap-mt-dragtip {
+  position: absolute;
+  top: 2px;
+  z-index: 7;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #ffd166;
+  color: #1a1405;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ap-mt-start {
+  position: absolute;
+  left: 50%;
+  top: 48px;
+  transform: translateX(-50%);
+  z-index: 4;
+  width: min(520px, calc(100% - 32px));
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--ap-line);
+  background: rgba(16, 19, 25, 0.94);
+  color: var(--ap-text);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.ap-mt-start ol {
+  margin: 4px 0 6px;
+  padding-left: 20px;
+}
+.ap-mt-start .ap-link {
+  pointer-events: auto;
+}
 .ap-mt-scrollrow {
   flex: none;
   background: #0b0e13;
@@ -1094,12 +1154,31 @@
   grid-template-columns: 1fr 1fr 1fr;
   gap: 2px 0;
 }
-.ap-strip-knobs .ap-knob-value-text {
-  display: none;
+/* A strip knob shows its value in place of its name while it is pointed at, turned or
+   keyboard-focused. The value is laid over the name (out of the flow), so the strip keeps its
+   height: shown as an extra line, it grew the whole console, which moved the knobs, which could
+   pull the knob out from under the pointer and back again (a flicker loop). */
+.ap-strip-knobs .ap-knob {
+  position: relative;
 }
-.ap-strip-knobs .ap-knob-dial:hover + .ap-knob-label + .ap-knob-value-text,
-.ap-strip-knobs .ap-knob-dial:focus + .ap-knob-label + .ap-knob-value-text {
-  display: block;
+.ap-strip-knobs .ap-knob-value-text {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #0b0e13;
+  color: #fff;
+  pointer-events: none;
+  visibility: hidden;
+  z-index: 1;
+}
+.ap-strip-knobs .ap-knob-dial:is(:hover, :active, :focus-visible) ~ .ap-knob-value-text {
+  visibility: visible;
+}
+.ap-strip-knobs .ap-knob-dial:is(:hover, :active, :focus-visible) + .ap-knob-label {
+  visibility: hidden;
 }
 .ap-strip-fader {
   display: flex;
@@ -1183,6 +1262,62 @@
 .ap-dj-zoom button.is-on {
   color: #9ff0d6;
   border-color: var(--ap-accent);
+}
+.ap-dj-q {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 0 0 0 6px;
+  border: 1px solid var(--ap-line);
+  border-radius: 4px;
+  background: rgba(10, 12, 16, 0.85);
+  color: var(--ap-muted);
+  font-size: 10.5px;
+}
+.ap-dj-q.is-on {
+  color: #9ff0d6;
+  border-color: var(--ap-accent);
+}
+.ap-dj-q select {
+  border: 0;
+  border-left: 1px solid var(--ap-line);
+  border-radius: 0 3px 3px 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 10.5px;
+  padding: 1px 2px;
+}
+.ap-dj-q select option {
+  background: #12151b;
+  color: var(--ap-text);
+}
+/* a stopped deck's waveform can be dragged to move the track by hand */
+.ap-dj-wave.is-grab {
+  cursor: grab;
+}
+.ap-dj-wave.is-dragging {
+  cursor: grabbing;
+}
+.ap-dj-start {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  width: min(560px, calc(100% - 40px));
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--ap-line);
+  background: rgba(16, 19, 25, 0.94);
+  color: var(--ap-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ap-dj-start ol {
+  margin: 4px 0 6px;
+  padding-left: 20px;
 }
 /* never shorter than its decks: with the beats & samples strip below, a short window scrolls */
 .ap-dj-main {
@@ -1373,6 +1508,16 @@
   background: #4fd18b;
   color: #06110b;
 }
+/* waiting for the other deck's beat */
+.ap-play-btn.is-armed {
+  animation: ap-armed 0.5s steps(2, jump-none) infinite;
+}
+@keyframes ap-armed {
+  50% {
+    background: #1d5a3b;
+    color: #fff;
+  }
+}
 .ap-cue-btn:disabled,
 .ap-play-btn:disabled {
   opacity: 0.35;
@@ -1394,14 +1539,40 @@
   height: 38px;
   border-radius: 6px;
   border: 2px solid;
+  border-style: dashed;
   background: #0d1015;
   color: var(--ap-muted);
   font: inherit;
   font-weight: 800;
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  line-height: 1.05;
+  padding: 0 2px;
+  min-width: 0;
 }
+.ap-pad b {
+  font-size: 13px;
+}
+.ap-pad small {
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 100%;
+}
+/* a saved hot cue: filled with its colour, its time underneath */
 .ap-pad.is-set {
+  border-style: solid;
   color: #0a0c10;
+}
+.ap-pad.is-set small {
+  opacity: 0.9;
 }
 .ap-pad:disabled {
   opacity: 0.35;
@@ -1499,6 +1670,28 @@
   display: flex;
   gap: 3px;
   margin: 6px 0;
+}
+.ap-both {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 14px;
+  border: 1px solid #2f6b4c;
+  background: #0f1a14;
+  color: #7fe0aa;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ap-both.is-on {
+  background: #4fd18b;
+  border-color: #4fd18b;
+  color: #06110b;
+}
+.ap-both:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .ap-rec {
   display: flex;

@@ -71,7 +71,12 @@ type Item =
   | { kind: 'edit'; id: string; path: string; diff: Diff; isNew: boolean; status: 'pending' | 'applied' | 'rejected' | 'failed' }
   | { kind: 'notice'; id: string; text: string; error?: boolean };
 
-const MAX_STEPS = 50;
+// A turn has no step limit: the agent works until the task is done, the user presses Stop, or a
+// request fails (running out of usage among them). Two guards keep that from going wrong:
+/** a rate-limited request is retried this many times (waiting longer each time) before the turn ends */
+const RATE_RETRIES = 6;
+/** the same tool calls this many steps in a row means the model is stuck: the turn pauses */
+const STUCK_STEPS = 6;
 /** Output tokens asked for when the license server doesn't say its limit, and the fallback when a provider refuses more. */
 const OUTPUT_TOKENS = 16_384;
 const SAFE_OUTPUT_TOKENS = 8192;
@@ -596,7 +601,10 @@ export function AgentPanel({ hidden, onClose, getWorkspace, context, licenseVers
     const extra = extraTools(permissionsRef.current, can, window.desktop?.platform);
     const system = systemPrompt(mode, first, budget, overview, first.folder || first.active || extra.length ? capabilityNote(permissionsRef.current, can, mode) : undefined);
     try {
-      for (let step = 0; step < MAX_STEPS && !me.cancelled; step++) {
+      // the tool calls of the last step, and how many steps in a row made exactly those
+      let lastCalls = '';
+      let repeats = 0;
+      while (!me.cancelled) {
         const now = getWorkspace();
         // Agent mode reads and changes files; Chat mode can look at them but not change them
         const base = now.folder || now.active ? (mode === 'agent' ? AGENT_TOOLS : READ_TOOLS) : [];
@@ -669,6 +677,23 @@ export function AgentPanel({ hidden, onClose, getWorkspace, context, licenseVers
             res = { ...res, error: 'The model got stuck repeating itself again. Pick another model (“thinking” variants loop more often), or rephrase the request.' };
           }
         }
+        // too many requests at once (here or at the service): wait and try again, so a long run
+        // isn't ended by a busy minute
+        for (let tries = 0; !res.ok && res.code === 'rate-limited' && tries < RATE_RETRIES && !me.cancelled; tries++) {
+          setItems((list) => list.filter((i) => i.id !== aid));
+          const secs = Math.min(60, 5 * 2 ** tries);
+          const nid = uid('n');
+          show({ kind: 'notice', id: nid, text: `Too many requests just now. Trying again in ${secs} seconds…` });
+          const until = Date.now() + secs * 1000;
+          while (Date.now() < until && !me.cancelled) await new Promise((r) => setTimeout(r, 250));
+          setItems((list) => list.filter((i) => i.id !== nid));
+          if (me.cancelled) break;
+          ({ res, aid, buf } = await ask());
+        }
+        if (me.cancelled && !res.ok) {
+          setItems((list) => list.filter((i) => !(i.id === aid && i.kind === 'assistant' && !buf.text && !buf.reasoning)));
+          break;
+        }
         if (!res.ok) {
           setItems((list) => list.filter((i) => !(i.id === aid && i.kind === 'assistant' && !buf.text && !buf.reasoning)).map((i) => (i.id === aid ? ({ ...i, streaming: false } as Item) : i)));
           if (res.code !== 'cancelled') show({ kind: 'notice', id: uid('n'), text: res.error, error: true });
@@ -690,6 +715,15 @@ export function AgentPanel({ hidden, onClose, getWorkspace, context, licenseVers
         hist.push({ role: 'assistant', content: answer || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
         if (!toolCalls.length) {
           if (res.finishReason === 'length') show({ kind: 'notice', id: uid('n'), text: 'The answer was cut off because it got too long. Send “continue” for the rest.' });
+          break;
+        }
+        const calls = JSON.stringify(toolCalls.map((c) => [c.function.name, c.function.arguments]));
+        repeats = calls === lastCalls ? repeats + 1 : 1;
+        lastCalls = calls;
+        if (repeats >= STUCK_STEPS) {
+          // answer the calls (every call needs a result) without running them again
+          for (const call of toolCalls) hist.push({ role: 'tool', tool_call_id: call.id, content: 'Not run: this is the same call as the last several steps.' });
+          show({ kind: 'notice', id: uid('n'), text: `Paused: the agent made the same ${toolCalls.length === 1 ? 'call' : 'calls'} ${STUCK_STEPS} times in a row and seems stuck. Send “continue” to let it try again, or tell it what to do differently.` });
           break;
         }
 
@@ -775,9 +809,6 @@ export function AgentPanel({ hidden, onClose, getWorkspace, context, licenseVers
           if (editId) patch(editId, { status: activity.error ? 'failed' : accepted ? 'applied' : 'rejected' } as Partial<Item>);
           patch(tid, { label: activity.label, status: activity.error ? 'error' : 'done' } as Partial<Item>);
           hist.push({ role: 'tool', tool_call_id: call.id, content: result });
-        }
-        if (step === MAX_STEPS - 1 && !me.cancelled) {
-          show({ kind: 'notice', id: uid('n'), text: `Paused after ${MAX_STEPS} steps. Send “continue” to let the agent keep going.` });
         }
       }
     } catch (err) {

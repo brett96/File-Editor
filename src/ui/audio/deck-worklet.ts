@@ -24,7 +24,8 @@ declare function registerProcessor(name: string, ctor: new (options?: unknown) =
 
 export type DeckMessage =
   | { type: 'load'; L: Float32Array; R: Float32Array }
-  | { type: 'play' }
+  /** at: the context time to start at (to the sample); none = now */
+  | { type: 'play'; at?: number }
   | { type: 'pause' }
   | { type: 'seek'; frame: number }
   | { type: 'tempo'; value: number }
@@ -44,6 +45,8 @@ export interface DeckReport {
   /** the context time `position` refers to: when that sample is played (the end of the last block made) */
   time: number;
   ended: boolean;
+  /** a start is scheduled (play with `at`) and has not happened yet */
+  armed: boolean;
 }
 
 export type SamplerMessage =
@@ -79,7 +82,9 @@ class DeckProcessor extends AudioWorkletProcessor {
           c.load(m.L, m.R);
           break;
         case 'play':
-          c.play();
+          // `this.at` is where the next block starts
+          if (m.at !== undefined) c.playIn((m.at - this.at) * sampleRate);
+          else c.play();
           break;
         case 'pause':
           c.pause();
@@ -109,7 +114,7 @@ class DeckProcessor extends AudioWorkletProcessor {
 
   private report() {
     const c = this.core;
-    const r: DeckReport = { type: 'pos', position: c.heard(), playing: c.playing, speed: c.speed, scratching: c.scratch !== null, time: this.at, ended: c.ended };
+    const r: DeckReport = { type: 'pos', position: c.heard(), playing: c.playing, speed: c.speed, scratching: c.scratch !== null, time: this.at, ended: c.ended, armed: c.armed };
     c.ended = false;
     this.port.postMessage(r);
   }

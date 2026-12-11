@@ -1026,14 +1026,19 @@ export const SOUNDS: SoundDef[] = [
       const wL = new Svf();
       const wR = new Svf();
       const r = rng(seed * 53 + 1);
-      const gust = new OnePole().set(0.4, sr);
+      // every sound is levelled to the same peak afterwards, so Strength changes the wind's character, not
+      // its volume: stronger wind gusts faster and harder (quieter lulls), sounds brighter and whistles more
+      const st = v('strength');
+      const gust = new OnePole().set(0.6 - 0.35 * st, sr);
+      const every = Math.round((1 - 0.5 * st) * sr);
+      const lull = 0.45 - 0.35 * st;
+      const whistle = 0.08 + 0.5 * st;
       let target = 0.5;
-      const level = 0.5 + 0.5 * v('strength');
       for (let i = 0; i < total; i++) {
-        if (i % Math.round(0.7 * sr) === 0) target = r();
+        if (i % every === 0) target = r();
         const g = gust.lp(target);
         if (i % 32 === 0) {
-          const fc = 300 + 900 * g;
+          const fc = 250 + (500 + 900 * st) * g;
           bpL.set(fc, 1.2 + 2 * g, sr);
           bpR.set(fc * 1.07, 1.2 + 2 * g, sr);
           wL.set(fc * 2.2, 18, sr);
@@ -1045,9 +1050,9 @@ export const SOUNDS: SoundDef[] = [
         bpR.run(xr);
         wL.run(xl);
         wR.run(xr);
-        const amp = (0.25 + 0.75 * g) * level;
-        L[i] = (bpL.bp + wL.bp * 0.25 * g * g) * amp;
-        R[i] = (bpR.bp + wR.bp * 0.25 * g * g) * amp;
+        const amp = lull + (1 - lull) * g;
+        L[i] = (bpL.bp + wL.bp * whistle * g * g) * amp;
+        R[i] = (bpR.bp + wR.bp * whistle * g * g) * amp;
       }
       return [crossfadeLoop(L, n, fade), crossfadeLoop(R, n, fade)];
     },

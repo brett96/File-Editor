@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { Circle, Eject, Headphones, Link2, Lock, Pause, Play, Square } from 'lucide-react';
 import { cx } from '../components';
+import { openGuide } from '../help/open';
 import { compatibleKeys, keyOf, type KeyResult } from '../../core/audio/analysis';
 import { frames } from '../../core/audio/edit';
 import { analyzeAudio } from './analyze';
@@ -41,6 +42,8 @@ interface DeckState {
   hot: (number | null)[];
   loop: { start: number; end: number; beats: number } | null;
   playing: boolean;
+  /** a start is scheduled (waiting for the other deck's beat, or for the moment both start) */
+  armed: boolean;
   loading: boolean;
   trim: number;
   eq: [number, number, number];
@@ -68,6 +71,7 @@ const blankDeck = (): DeckState => ({
   hot: [null, null, null, null],
   loop: null,
   playing: false,
+  armed: false,
   loading: false,
   trim: 0,
   eq: [0, 0, 0],
@@ -124,7 +128,8 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
   const [curve, setCurve] = useState<XfCurve>('smooth');
   const [masterDb, setMasterDb] = useState(0);
   const [splitCue, setSplitCue] = useState(false);
-  const [quantize, setQuantize] = useState(true);
+  /** Quantize: cue points, hot cues and loops land on the beat grid, in steps of this many beats (0 = off) */
+  const [qRes, setQRes] = useState(1);
   const [zoomSec, setZoomSec] = useState(8);
   const [recording, setRecording] = useState<number | null>(null);
   const meters = useRef<(MeterHandle | null)[]>([null, null, null, null]);
@@ -144,7 +149,7 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
         mx.decks.forEach((d, i) => {
           d.onReport = (r) => {
             const cur = decksRef.current[i];
-            if (r.playing !== cur.playing) upd(i, { playing: r.playing });
+            if (r.playing !== cur.playing || r.armed !== cur.armed) upd(i, { playing: r.playing, armed: r.armed });
           };
         });
         setMixer(mx);
@@ -303,53 +308,101 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
   // ── beat maths (frames at the output rate) ──
   const beatLen = (d: DeckState) => (d.bpm ? (60 / d.bpm) * sr : 0);
   const snapBeat = (d: DeckState, f: number, mode: 'round' | 'floor' = 'round') => {
-    const bl = beatLen(d);
-    if (!quantize || !bl) return f;
+    const bl = beatLen(d) * qRes;
+    if (!bl) return f;
     const fb = d.firstBeat * sr;
     const k = mode === 'round' ? Math.round((f - fb) / bl) : Math.floor((f - fb) / bl + 1e-6);
     return Math.max(0, fb + k * bl);
   };
   const pos = (i: number) => mixer?.decks[i].position() ?? 0;
+  const frac = (x: number) => x - Math.floor(x);
 
+  /**
+   * The context time at which deck i, starting from frame `from`, has its beats on the other
+   * deck's: when the other deck is playing, both have a tempo and Quantize or this deck's Sync is
+   * on. A deck at double or half the other's tempo lines up with every beat of the faster one.
+   * Null when there is nothing to line up with.
+   */
+  const alignedStart = (i: number, earliest: number, from: number): number | null => {
+    const d = decksRef.current[i];
+    const o = decksRef.current[1 - i];
+    const r = mixer?.decks[1 - i].report;
+    if (!r || !d.bpm || !o.bpm || !(qRes > 0 || d.sync) || !r.playing || r.scratching || r.speed < 0.25) return null;
+    const oBeat = 60 / o.bpm / r.speed; // seconds per beat of the other deck, as it plays now
+    const dBeat = 60 / d.bpm / d.tempo; // … and of this one once it plays
+    const oAt = r.position / sr + r.speed * (earliest - r.time); // the other deck's place at `earliest`
+    const oSince = frac((oAt - o.firstBeat) / (60 / o.bpm)) * oBeat; // seconds since its last beat
+    const dSince = frac((from / sr - d.firstBeat) / (60 / d.bpm)) * dBeat;
+    const period = Math.min(oBeat, dBeat);
+    return earliest + ((((dSince - oSince) % period) + period) % period);
+  };
+  /**
+   * Starts the given decks. Two start together, to the sample; a deck started while the other one
+   * plays waits for the beat (see alignedStart); otherwise it starts at once. `from`: where a
+   * deck starts when it was just moved (its reported position is not up to date yet).
+   */
+  const startDecks = (ids: number[], from?: number) => {
+    if (!mixer) return;
+    const go = ids.filter((i) => decksRef.current[i].fileId && !decksRef.current[i].loading && !decksRef.current[i].playing);
+    if (!go.length) return;
+    const earliest = out.ctx.currentTime + 0.04; // (out.ctx resumes a suspended context: this is a click or a key)
+    for (const i of go) {
+      const at = decksRef.current[1 - i].playing ? alignedStart(i, earliest, from ?? pos(i)) : null;
+      if (at !== null) mixer.decks[i].send({ type: 'play', at });
+      else if (go.length > 1) mixer.decks[i].send({ type: 'play', at: earliest });
+      else mixer.decks[i].send({ type: 'play' });
+    }
+  };
   const playPause = (i: number) => {
     const d = decks[i];
     if (!mixer || !d.fileId) return;
-    void out.ctx; // resumes a suspended context (first gesture)
-    mixer.decks[i].send({ type: d.playing ? 'pause' : 'play' });
+    if (d.playing || d.armed) mixer.decks[i].send({ type: 'pause' });
+    else startDecks([i]);
   };
-  const cue = (i: number) => {
+  /** both decks (those with a track): all playing → stop them; otherwise start the stopped ones together */
+  const loadedDecks = ([0, 1] as const).filter((i) => decks[i].fileId && !decks[i].loading);
+  const bothRunning = loadedDecks.length > 0 && loadedDecks.every((i) => decks[i].playing || decks[i].armed);
+  const playBoth = () => {
+    if (!mixer || !loadedDecks.length) return;
+    if (bothRunning) loadedDecks.forEach((i) => mixer.decks[i].send({ type: 'pause' }));
+    else startDecks([...loadedDecks]);
+  };
+  /** CDJ cue: stopped, it makes this the cue point (on the grid with Quantize, unless `exact`); playing, it goes back to it and stops */
+  const cue = (i: number, exact = false) => {
     const d = decks[i];
     if (!mixer || !d.fileId) return;
-    if (d.playing) {
+    if (d.playing || d.armed) {
       mixer.decks[i].send({ type: 'seek', frame: d.cue });
       mixer.decks[i].send({ type: 'pause' });
     } else {
-      const at = Math.round(snapBeat(d, pos(i)));
+      const at = Math.round(exact ? pos(i) : snapBeat(d, pos(i)));
       upd(i, { cue: at });
       mixer.decks[i].send({ type: 'seek', frame: at });
     }
   };
-  const hotCue = (i: number, k: number, remove = false) => {
+  /**
+   * press: an empty pad saves where the deck is (on the grid with Quantize); a saved one jumps
+   * there and plays. here: saves exactly where the deck is (moving a saved one). clear: empties it.
+   */
+  const hotCue = (i: number, k: number, how: 'press' | 'here' | 'clear' = 'press') => {
     const d = decks[i];
     if (!mixer || !d.fileId) return;
-    if (remove) {
-      upd(i, { hot: d.hot.map((h, j) => (j === k ? null : h)) });
+    if (how === 'clear') return upd(i, { hot: d.hot.map((h, j) => (j === k ? null : h)) });
+    const h = d.hot[k];
+    if (how === 'here' || h === null) {
+      const at = Math.round(how === 'here' ? pos(i) : snapBeat(d, pos(i)));
+      upd(i, { hot: d.hot.map((x, j) => (j === k ? at : x)) });
       return;
     }
-    const h = d.hot[k];
-    if (h === null) upd(i, { hot: d.hot.map((x, j) => (j === k ? Math.round(snapBeat(d, pos(i))) : x)) });
-    else {
-      void out.ctx;
-      mixer.decks[i].send({ type: 'seek', frame: h });
-      if (!d.playing) mixer.decks[i].send({ type: 'play' });
-    }
+    mixer.decks[i].send({ type: 'seek', frame: h });
+    if (!d.playing) startDecks([i], h);
   };
-  const autoLoop = (i: number, beats: number) => {
+  const autoLoop = (i: number, beats: number, exact = false) => {
     const d = decks[i];
     if (!d.fileId) return;
     if (d.loop && d.loop.beats === beats) return upd(i, { loop: null });
     const bl = beatLen(d) || 0.5 * sr;
-    const start = d.loop ? d.loop.start : Math.round(snapBeat(d, pos(i), 'floor'));
+    const start = d.loop ? d.loop.start : Math.round(exact ? pos(i) : snapBeat(d, pos(i), 'floor'));
     upd(i, { loop: { start, end: Math.round(start + beats * bl), beats } });
   };
   const resizeLoop = (i: number, factor: number) => {
@@ -542,7 +595,7 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
       const p = pos(i);
       if (headRefs[i].current) headRefs[i].current.style.left = `${d.length ? (p / d.length) * 100 : 0}%`;
       if (jogRefs[i].current) jogRefs[i].current.style.transform = `rotate(${((p / sr / 1.8) * 360) % 360}deg)`;
-      if (timeRefs[i].current) timeRefs[i].current.textContent = d.fileId ? `${formatClock(p / sr, 1)}  −${formatClock(Math.max(0, (d.length - p) / sr), 1)}` : '';
+      if (timeRefs[i].current) timeRefs[i].current.textContent = d.fileId ? `${formatClock(p / sr, 2)}  −${formatClock(Math.max(0, (d.length - p) / sr), 1)}` : '';
       const an = mixer!.decks[i].meter;
       meters.current[i]?.set(analyserPeakDb(an, scratch as Float32Array<ArrayBuffer>));
     }
@@ -553,31 +606,61 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
 
   // ── keyboard ──
   const onKey = (e: React.KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const el = e.target as HTMLElement;
+    if (el.closest('input, select, textarea') || e.ctrlKey || e.metaKey) return;
     const k = e.key.toLowerCase();
-    if (!e.shiftKey && !(e.target as HTMLElement).closest('[role="slider"]') && padKeys.current?.(k)) {
+    const onSlider = !!el.closest('[role="slider"]');
+    if (!e.shiftKey && !e.altKey && !onSlider && padKeys.current?.(k)) {
       e.preventDefault();
       e.stopPropagation();
       return;
     }
+    // Alt: exactly here (hot cues and cue points ignore Quantize)
     const map: Record<string, () => void> = {
+      ' ': playBoth,
       q: () => playPause(0),
-      w: () => cue(0),
+      w: () => cue(0, e.altKey),
       e: () => sync(0),
       p: () => playPause(1),
-      o: () => cue(1),
+      o: () => cue(1, e.altKey),
       i: () => sync(1),
       arrowleft: () => setXf((v) => Math.max(-1, v - 0.1)),
       arrowright: () => setXf((v) => Math.min(1, v + 0.1)),
     };
-    const hotA = ['1', '2', '3', '4'].indexOf(e.code.replace('Digit', ''));
-    const hotB = ['7', '8', '9', '0'].indexOf(e.code.replace('Digit', ''));
-    if (e.code.startsWith('Digit') && hotA >= 0) hotCue(0, hotA, e.shiftKey);
-    else if (e.code.startsWith('Digit') && hotB >= 0) hotCue(1, hotB, e.shiftKey);
-    else if (map[k] && !(e.target as HTMLElement).closest('[role="slider"]')) map[k]();
+    const digit = e.code.startsWith('Digit') ? e.code.slice(5) : '';
+    const hotA = ['1', '2', '3', '4'].indexOf(digit);
+    const hotB = ['7', '8', '9', '0'].indexOf(digit);
+    const how = e.shiftKey ? 'clear' : e.altKey ? 'here' : 'press';
+    if (digit && hotA >= 0) hotCue(0, hotA, how);
+    else if (digit && hotB >= 0) hotCue(1, hotB, how);
+    else if (map[k] && !onSlider && (!e.altKey || k === 'w' || k === 'o')) map[k]();
     else return;
     e.preventDefault();
     e.stopPropagation();
+  };
+
+  // ── the scrolling waveforms: drag a stopped deck's track by hand to an exact spot ──
+  const waveDrag = useRef<{ i: number; x: number; frame: number; secPerPx: number } | null>(null);
+  const onWaveDown = (e: RPointerEvent<HTMLDivElement>, i: number) => {
+    const d = decksRef.current[i];
+    if (e.button !== 0 || !mixer || !d.fileId || d.loading || d.playing || d.armed) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.classList.add('is-dragging');
+    waveDrag.current = { i, x: e.clientX, frame: pos(i), secPerPx: (zoomSec / (e.currentTarget.clientWidth || 1)) * d.tempo };
+  };
+  const onWaveMove = (e: RPointerEvent<HTMLDivElement>) => {
+    const g = waveDrag.current;
+    if (!g || !mixer) return;
+    const d = decksRef.current[g.i];
+    // the waveform follows the pointer: dragging it left brings later music under the play head
+    g.frame -= (e.clientX - g.x) * g.secPerPx * sr * (e.shiftKey ? 0.1 : 1);
+    g.frame = Math.max(0, Math.min(d.length - 1, g.frame));
+    g.x = e.clientX;
+    mixer.decks[g.i].send({ type: 'seek', frame: Math.round(g.frame) });
+  };
+  const onWaveUp = (e: RPointerEvent<HTMLDivElement>) => {
+    waveDrag.current = null;
+    e.currentTarget.classList.remove('is-dragging');
   };
 
   const samplerDeck = (d: DeckState): SamplerDeck => ({ loaded: !!d.fileId && !d.loading, bpm: d.bpm, tempo: d.tempo, firstBeat: d.firstBeat, key: heardKey(d) });
@@ -586,15 +669,22 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
   const deckPanel = (i: 0 | 1) => {
     const d = decks[i];
     const o = decks[1 - i];
+    const L = i ? 'B' : 'A';
     const shift = d.keylock ? 0 : Math.round(12 * Math.log2(d.tempo));
     const key = heardKey(d);
     const oKey = heardKey(o);
     const harmonic = key && oKey ? compatibleKeys(key.camelot).includes(oKey.camelot) : null;
     const pct = (d.tempo - 1) * 100;
+    const at = (f: number) => formatClock(f / sr, 2);
+    const quantized = qRes > 0 && !!d.bpm;
+    const onGrid = quantized ? ' (on the beat grid, because Quantize is on)' : '';
+    const exactTip = quantized ? ' Alt-click: exactly where it is, ignoring Quantize.' : '';
+    const hotKeys = i ? ['7', '8', '9', '0'] : ['1', '2', '3', '4'];
+    const bend = (v: number) => mixer?.decks[i].send({ type: 'bend', value: v });
     return (
       <section
         className={cx('ap-deck', `ap-deck-${i ? 'b' : 'a'}`)}
-        aria-label={`Deck ${i ? 'B' : 'A'}`}
+        aria-label={`Deck ${L}`}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('application/x-audio-pro-file')) e.preventDefault();
         }}
@@ -607,33 +697,50 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
         }}
       >
         <div className="ap-deck-head">
-          <span className="ap-deck-letter">{i ? 'B' : 'A'}</span>
+          <span className="ap-deck-letter">{L}</span>
           <div className="ap-deck-title">
             <div className="ap-deck-loadrow">
-              <select className="ap-deck-load" value={d.fileId ?? ''} onChange={(e) => e.target.value && void load(i, e.target.value)} aria-label={`Load a track on deck ${i ? 'B' : 'A'}`}>
+              <select
+                className="ap-deck-load"
+                value={d.fileId ?? ''}
+                onChange={(e) => e.target.value && void load(i, e.target.value)}
+                aria-label={`Load a track on deck ${L}`}
+                title={`Pick a track from Files to put on deck ${L} (or drag one here from the Files list). Its tempo (BPM), beat grid and key are worked out as it loads.`}
+              >
                 <option value="">{d.loading ? 'Loading…' : store.files.length ? 'Load a track (or drag one here)' : 'Add files first'}</option>
                 {store.files.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
               </select>
-              <button type="button" className="ap-icon ap-eject" disabled={!d.fileId} onClick={() => eject(i)} aria-label={`Eject deck ${i ? 'B' : 'A'}`} title="Eject: take the track off this deck (it stays in Files)">
+              <button type="button" className="ap-icon ap-eject" disabled={!d.fileId} onClick={() => eject(i)} aria-label={`Eject deck ${L}`} title={`Eject: take the track off deck ${L} (it stays in Files)`}>
                 <Eject size={14} />
               </button>
             </div>
-            <span className="ap-deck-time" ref={timeRefs[i]} />
+            <span className="ap-deck-time" ref={timeRefs[i]} title="Time played · time left" />
           </div>
-          <div className="ap-deck-bpm" title="Tempo now (track tempo × tempo fader)">
+          <div className="ap-deck-bpm" title={`Tempo now, in beats per minute: the track's own tempo${d.bpm ? ` (${d.bpm.toFixed(2)})` : ''} × the tempo fader. Two tracks mix cleanly when their tempos match: move the tempo fader, or press Sync.`}>
             <b>{d.bpm ? (d.bpm * d.tempo).toFixed(2) : '—'}</b>
             <small>BPM {d.bpm ? `· ${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%` : ''}</small>
           </div>
-          <div className={cx('ap-deck-key', harmonic === true && 'is-match', harmonic === false && 'is-clash')} title={key ? `${key.name}${shift ? ` (shifted ${shift > 0 ? '+' : ''}${shift} semitones by the tempo; turn on key lock to keep the original key)` : ''}${harmonic === null ? '' : harmonic ? ' · mixes harmonically with the other deck' : ' · clashes with the other deck'}` : 'Key'}>
+          <div
+            className={cx('ap-deck-key', harmonic === true && 'is-match', harmonic === false && 'is-clash')}
+            title={
+              key
+                ? `Key: ${key.name} (Camelot ${key.camelot})${shift ? `, shifted ${shift > 0 ? '+' : ''}${shift} semitones by the tempo (turn on Key lock to keep the original key)` : ''}.${harmonic === null ? '' : harmonic ? ' Green: it sounds good with the other deck.' : ' Red: it clashes with the other deck.'}\nTracks sound good together when their Camelot codes are the same or next to each other (8A with 7A, 9A or 8B).`
+                : 'Musical key (shown once a track is loaded)'
+            }
+          >
             <b>{key?.camelot ?? '—'}</b>
             <small>{key ? key.name.replace(' major', '').replace(' minor', 'm') : 'key'}</small>
           </div>
         </div>
-        <div className="ap-deck-overview" onPointerDown={(e) => {
-          if (!d.length || !mixer) return;
-          const r = e.currentTarget.getBoundingClientRect();
-          mixer.decks[i].send({ type: 'seek', frame: ((e.clientX - r.left) / r.width) * d.length });
-        }}>
+        <div
+          className="ap-deck-overview"
+          onPointerDown={(e) => {
+            if (!d.length || !mixer) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            mixer.decks[i].send({ type: 'seek', frame: ((e.clientX - r.left) / r.width) * d.length });
+          }}
+          title={d.fileId ? 'The whole track: the white line is where you are, coloured ticks are hot cues. Click anywhere to jump there.' : undefined}
+        >
           <canvas ref={overRefs[i]} />
           {d.hot.map((h, k) => h !== null && d.length ? <span key={k} className="ap-ov-cue" style={{ left: `${(h / d.length) * 100}%`, background: HOT_COLORS[k] }} /> : null)}
           <div className="ap-ov-head" ref={headRefs[i]} />
@@ -645,13 +752,30 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
               disabled={!d.fileId}
               playing={d.playing}
               onScratch={(v) => mixer?.decks[i].send({ type: 'scratch', value: v })}
-              onBend={(v) => mixer?.decks[i].send({ type: 'bend', value: v })}
+              onBend={bend}
             />
             <div className="ap-transport">
-              <button type="button" className={cx('ap-cue-btn')} disabled={!d.fileId} onClick={() => cue(i)} title={`Cue (${i ? 'O' : 'W'}): when stopped, sets the cue point here; when playing, returns to it`}>
+              <button
+                type="button"
+                className="ap-cue-btn"
+                disabled={!d.fileId}
+                onClick={(e) => cue(i, e.altKey)}
+                title={`CUE (${i ? 'O' : 'W'}): the cue point is at ${at(d.cue)}.\nStopped: makes where the deck is the cue point${onGrid}.${exactTip}\nPlaying: jumps back to the cue point and stops there, ready to start again (like a CDJ). To mark a spot without stopping, use a hot cue.`}
+              >
                 CUE
               </button>
-              <button type="button" className={cx('ap-play-btn', d.playing && 'is-on')} disabled={!d.fileId} onClick={() => playPause(i)} title={`Play / pause (${i ? 'P' : 'Q'})`}>
+              <button
+                type="button"
+                className={cx('ap-play-btn', d.playing && 'is-on', d.armed && 'is-armed')}
+                disabled={!d.fileId}
+                onClick={() => playPause(i)}
+                aria-label={d.playing ? `Pause deck ${L}` : `Play deck ${L}`}
+                title={
+                  d.armed
+                    ? `Deck ${L} is waiting for the other deck's beat, to start in time with it. Click to cancel.`
+                    : `Play / pause deck ${L} (${i ? 'P' : 'Q'}). Started while the other deck plays, it waits for the beat so the two are in time (when Quantize or Sync is on). Space plays both decks.`
+                }
+              >
                 {d.playing ? <Pause size={18} /> : <Play size={18} />}
               </button>
             </div>
@@ -665,45 +789,86 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
                   className={cx('ap-pad', h !== null && 'is-set')}
                   style={h !== null ? { background: HOT_COLORS[k], borderColor: HOT_COLORS[k] } : { borderColor: HOT_COLORS[k] }}
                   disabled={!d.fileId}
-                  onClick={(e) => hotCue(i, k, e.shiftKey)}
+                  onClick={(e) => hotCue(i, k, e.shiftKey ? 'clear' : e.altKey ? 'here' : 'press')}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    hotCue(i, k, true);
+                    hotCue(i, k, 'clear');
                   }}
-                  title={`Hot cue ${k + 1} (key ${i ? ['7', '8', '9', '0'][k] : k + 1}): empty sets it, set jumps to it; Shift-click or right-click clears it`}
+                  aria-label={`Hot cue ${k + 1}${h !== null ? ` at ${at(h)}` : ', empty'}`}
+                  title={
+                    h === null
+                      ? `Hot cue ${k + 1} (key ${hotKeys[k]}): empty.\nClick to save where the deck is now${onGrid}. After that, a click jumps straight back to it.${exactTip}`
+                      : `Hot cue ${k + 1} (key ${hotKeys[k]}): saved at ${at(h)}.\nClick to jump there and play. Alt-click: save the current position here instead. Shift-click or right-click: clear it.`
+                  }
                 >
-                  {k + 1}
+                  <b>{k + 1}</b>
+                  <small>{h !== null ? formatClock(h / sr, 1) : 'empty'}</small>
                 </button>
               ))}
             </div>
             <div className="ap-loops" aria-label="Loops">
-              <button type="button" className="ap-loop-btn" disabled={!d.loop} onClick={() => resizeLoop(i, 0.5)} title="Halve the loop">½</button>
+              <button type="button" className="ap-loop-btn" disabled={!d.loop} onClick={() => resizeLoop(i, 0.5)} title="Halve the loop: repeat a section half as long">½</button>
               {LOOP_BEATS.map((b) => (
-                <button key={b} type="button" className={cx('ap-loop-btn', d.loop?.beats === b && 'is-on')} disabled={!d.fileId} onClick={() => autoLoop(i, b)} title={`${b}-beat loop`}>
+                <button
+                  key={b}
+                  type="button"
+                  className={cx('ap-loop-btn', d.loop?.beats === b && 'is-on')}
+                  disabled={!d.fileId}
+                  onClick={(e) => autoLoop(i, b, e.altKey)}
+                  title={
+                    d.loop?.beats === b
+                      ? `Looping ${b} beat${b > 1 ? 's' : ''}. Click to leave the loop: the music carries on from there.`
+                      : `${b}-beat loop: repeat the next ${b} beat${b > 1 ? 's' : ''} over and over until you click again${quantized ? ', starting on the beat' : ''}. Handy to make an intro or outro last longer while you mix.${exactTip}`
+                  }
+                >
                   {b}
                 </button>
               ))}
-              <button type="button" className="ap-loop-btn" disabled={!d.loop} onClick={() => resizeLoop(i, 2)} title="Double the loop">×2</button>
+              <button type="button" className="ap-loop-btn" disabled={!d.loop} onClick={() => resizeLoop(i, 2)} title="Double the loop: repeat a section twice as long">×2</button>
             </div>
             <div className="ap-deck-btns">
-              <button type="button" className={cx('ap-btn', 'ap-text', d.sync && 'is-on')} disabled={!d.fileId} onClick={() => sync(i)} title={`Sync (${i ? 'I' : 'E'}): match the other deck's tempo and beat; stays locked to it until you move this tempo fader`}>
+              <button
+                type="button"
+                className={cx('ap-btn', 'ap-text', d.sync && 'is-on')}
+                disabled={!d.fileId}
+                onClick={() => sync(i)}
+                title={`Sync (${i ? 'I' : 'E'}): gives this deck the other deck's tempo and moves it onto the same beat, then keeps following the other deck's tempo until you move this tempo fader. Needs a tempo on both decks.`}
+              >
                 <Link2 size={13} /> Sync
               </button>
-              <button type="button" className={cx('ap-btn', 'ap-text', d.keylock && 'is-on')} aria-pressed={d.keylock} onClick={() => upd(i, { keylock: !d.keylock })} title="Key lock: change tempo without changing pitch">
+              <button
+                type="button"
+                className={cx('ap-btn', 'ap-text', d.keylock && 'is-on')}
+                aria-pressed={d.keylock}
+                onClick={() => upd(i, { keylock: !d.keylock })}
+                title={d.keylock ? 'Key lock is on: changing the tempo keeps the pitch (voices do not go higher or lower). Click to turn it off.' : 'Key lock is off: faster also sounds higher and slower lower, like a record. Click to keep the pitch when the tempo changes.'}
+              >
                 <Lock size={13} /> Key
               </button>
-              <button type="button" className="ap-btn ap-text" disabled={!d.bpm} onClick={() => scaleBpm(i, 0.5)} title="The detected tempo is double the real one">÷2</button>
-              <button type="button" className="ap-btn ap-text" disabled={!d.bpm} onClick={() => scaleBpm(i, 2)} title="The detected tempo is half the real one">×2</button>
+              <button type="button" className="ap-btn ap-text" disabled={!d.bpm} onClick={() => scaleBpm(i, 0.5)} title="The detected tempo is double the real one (for example 170 for a hip-hop track at 85): halve it, so Sync and the beat grid match the music">÷2</button>
+              <button type="button" className="ap-btn ap-text" disabled={!d.bpm} onClick={() => scaleBpm(i, 2)} title="The detected tempo is half the real one (for example 87 for a drum & bass track at 174): double it, so Sync and the beat grid match the music">×2</button>
             </div>
           </div>
           <div className="ap-deck-tempo">
-            <select value={d.range} onChange={(e) => upd(i, { range: Number(e.target.value) })} aria-label="Tempo range" title="Tempo fader range">
+            <select value={d.range} onChange={(e) => upd(i, { range: Number(e.target.value) })} aria-label="Tempo range" title="Tempo fader range: ±8% gives fine control (the club standard); ±16% or ±50% allow bigger changes">
               {[8, 16, 50].map((r) => <option key={r} value={r}>±{r}%</option>)}
             </select>
-            <Fader label={`Deck ${i ? 'B' : 'A'} tempo`} value={Math.max(-d.range, Math.min(d.range, pct))} min={-d.range} max={d.range} reset={0} step={0.01} onChange={(v) => setTempoPct(i, v)} format={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`} length={150} ticks={[0]} />
+            <Fader
+              label={`Deck ${L} tempo`}
+              value={Math.max(-d.range, Math.min(d.range, pct))}
+              min={-d.range}
+              max={d.range}
+              reset={0}
+              step={0.01}
+              onChange={(v) => setTempoPct(i, v)}
+              format={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`}
+              length={150}
+              ticks={[0]}
+              help="Speeds the track up (+) or slows it down (−). To mix two tracks, give them the same BPM (or press Sync)."
+            />
             <div className="ap-nudge">
-              <button type="button" className="ap-btn" disabled={!d.playing} onPointerDown={() => mixer?.decks[i].send({ type: 'bend', value: 0.96 })} onPointerUp={() => mixer?.decks[i].send({ type: 'bend', value: 1 })} onPointerLeave={() => mixer?.decks[i].send({ type: 'bend', value: 1 })} title="Nudge slower (hold)">−</button>
-              <button type="button" className="ap-btn" disabled={!d.playing} onPointerDown={() => mixer?.decks[i].send({ type: 'bend', value: 1.04 })} onPointerUp={() => mixer?.decks[i].send({ type: 'bend', value: 1 })} onPointerLeave={() => mixer?.decks[i].send({ type: 'bend', value: 1 })} title="Nudge faster (hold)">+</button>
+              <button type="button" className="ap-btn" disabled={!d.playing} onPointerDown={() => bend(0.96)} onPointerUp={() => bend(1)} onPointerLeave={() => bend(1)} title="Nudge slower (hold): slows the deck a little while held, to pull its beat back in line with the other deck">−</button>
+              <button type="button" className="ap-btn" disabled={!d.playing} onPointerDown={() => bend(1.04)} onPointerUp={() => bend(1)} onPointerLeave={() => bend(1)} title="Nudge faster (hold): speeds the deck up a little while held, to push its beat forward in line with the other deck">+</button>
             </div>
           </div>
         </div>
@@ -713,34 +878,35 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
 
   const channel = (i: 0 | 1) => {
     const d = decks[i];
+    const L = i ? 'B' : 'A';
     const setEq = (b: number, v: number) => upd(i, { eq: d.eq.map((x, j) => (j === b ? v : x)) as [number, number, number] });
     return (
       <div className="ap-chan">
-        <span className="ap-chan-letter">{i ? 'B' : 'A'}</span>
-        <Knob label="Trim" value={d.trim} min={-12} max={12} reset={0} step={0.1} bipolar onChange={(v) => upd(i, { trim: v })} format={(v) => `${dbText(v)} dB`} size={32} />
-        <Knob label="High" value={d.eq[2]} min={EQ_KILL_DB} max={6} reset={0} step={0.1} bipolar onChange={(v) => setEq(2, v)} format={eqFmt} size={32} color="#e8eefc" />
-        <Knob label="Mid" value={d.eq[1]} min={EQ_KILL_DB} max={6} reset={0} step={0.1} bipolar onChange={(v) => setEq(1, v)} format={eqFmt} size={32} color="#ffa53a" />
-        <Knob label="Low" value={d.eq[0]} min={EQ_KILL_DB} max={6} reset={0} step={0.1} bipolar onChange={(v) => setEq(0, v)} format={eqFmt} size={32} color="#2f6bff" />
-        <Knob label="Filter" value={d.filter} min={-1} max={1} reset={0} step={0.01} bipolar onChange={(v) => upd(i, { filter: v })} format={filterFmt} size={32} color="#5ee6d0" />
+        <span className="ap-chan-letter">{L}</span>
+        <Knob label="Trim" value={d.trim} min={-12} max={12} reset={0} step={0.1} bipolar onChange={(v) => upd(i, { trim: v })} format={(v) => `${dbText(v)} dB`} size={32} help={`Deck ${L}'s input level, before the EQ. Use it to make the two tracks equally loud (watch the meters), not to mix.`} />
+        <Knob label="High" value={d.eq[2]} min={EQ_KILL_DB} max={6} reset={0} step={0.1} bipolar onChange={(v) => setEq(2, v)} format={eqFmt} size={32} color="#e8eefc" help="Treble: hi-hats, cymbals, the air on voices. Left cuts it (all the way: gone), right boosts it a little." />
+        <Knob label="Mid" value={d.eq[1]} min={EQ_KILL_DB} max={6} reset={0} step={0.1} bipolar onChange={(v) => setEq(1, v)} format={eqFmt} size={32} color="#ffa53a" help="The middle: vocals, synths, snares. Cut it to make room for the other track's vocals." />
+        <Knob label="Low" value={d.eq[0]} min={EQ_KILL_DB} max={6} reset={0} step={0.1} bipolar onChange={(v) => setEq(0, v)} format={eqFmt} size={32} color="#2f6bff" help="Bass and kick drum. In a blend, cut the bass of one deck so the two basslines do not clash, then swap them over." />
+        <Knob label="Filter" value={d.filter} min={-1} max={1} reset={0} step={0.01} bipolar onChange={(v) => upd(i, { filter: v })} format={filterFmt} size={32} color="#5ee6d0" help="One-knob filter. Left (LP): muffled, only the bass is left. Right (HP): thin, the bass goes. Centre: off. Great for build-ups and smooth transitions." />
         <div className="ap-fx">
-          <select value={d.fx} onChange={(e) => upd(i, { fx: e.target.value as FxKind })} aria-label={`Deck ${i ? 'B' : 'A'} effect`}>
+          <select value={d.fx} onChange={(e) => upd(i, { fx: e.target.value as FxKind })} aria-label={`Deck ${L} effect`} title={`Effect on deck ${L}: Echo repeats the sound in time with the beat; Reverb puts it in a big room`}>
             <option value="off">FX off</option>
             <option value="echo">Echo</option>
             <option value="reverb">Reverb</option>
           </select>
           {d.fx === 'echo' && (
-            <select value={d.fxBeats} onChange={(e) => upd(i, { fxBeats: Number(e.target.value) })} aria-label="Echo time in beats">
+            <select value={d.fxBeats} onChange={(e) => upd(i, { fxBeats: Number(e.target.value) })} aria-label="Echo time in beats" title="Time between echoes, in beats at this deck's tempo">
               {[0.25, 0.5, 0.75, 1, 2].map((b) => <option key={b} value={b}>{b === 0.25 ? '¼' : b === 0.5 ? '½' : b === 0.75 ? '¾' : b} beat</option>)}
             </select>
           )}
-          <Knob label="FX" value={d.fxAmount} min={0} max={1} reset={0.35} step={0.01} onChange={(v) => upd(i, { fxAmount: v })} format={(v) => `${Math.round(v * 100)}%`} size={28} color="#c792ea" disabled={d.fx === 'off'} />
+          <Knob label="FX" value={d.fxAmount} min={0} max={1} reset={0.35} step={0.01} onChange={(v) => upd(i, { fxAmount: v })} format={(v) => `${Math.round(v * 100)}%`} size={28} color="#c792ea" disabled={d.fx === 'off'} help="How much of the effect you hear (0: none). Pick an effect in the list above first." />
         </div>
-        <button type="button" className={cx('ap-pfl', d.pfl && 'is-on')} aria-pressed={d.pfl} onClick={() => upd(i, { pfl: !d.pfl })} title="Headphone cue: hear this deck in the headphones (with Split cue on)">
+        <button type="button" className={cx('ap-pfl', d.pfl && 'is-on')} aria-pressed={d.pfl} aria-label={`Headphone cue for deck ${L}`} onClick={() => upd(i, { pfl: !d.pfl })} title={`Headphone cue: hear deck ${L} in your headphones before the audience does. Turn on Split (in the middle) to get it in one ear and the main mix in the other.`}>
           <Headphones size={14} />
         </button>
         <div className="ap-strip-fader">
-          <Fader label={`Channel ${i ? 'B' : 'A'}`} value={d.fader} min={0} max={1} reset={0.85} step={0.01} onChange={(v) => upd(i, { fader: v })} format={(v) => `${Math.round(v * 100)}%`} length={140} />
-          <Meter height={140} handle={(h) => (meters.current[i] = h)} label={`Channel ${i ? 'B' : 'A'} level`} />
+          <Fader label={`Channel ${L}`} value={d.fader} min={0} max={1} reset={0.85} step={0.01} onChange={(v) => upd(i, { fader: v })} format={(v) => `${Math.round(v * 100)}%`} length={140} help={`Deck ${L}'s volume in the mix. The crossfader then blends the two channels.`} />
+          <Meter height={140} handle={(h) => (meters.current[i] = h)} label={`Channel ${L} level`} />
         </div>
       </div>
     );
@@ -749,21 +915,60 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
   return (
     <div className="ap-dj" tabIndex={0} onKeyDown={onKey} data-file-drop>
       <div className="ap-dj-waves">
-        {[0, 1].map((i) => (
-          <div key={i} className="ap-dj-wave">
-            <span className="ap-dj-wave-letter">{i ? 'B' : 'A'}</span>
-            <canvas ref={scrollRefs[i]} />
+        {([0, 1] as const).map((i) => {
+          const d = decks[i];
+          const grab = !!d.fileId && !d.loading && !d.playing && !d.armed;
+          return (
+            <div
+              key={i}
+              className={cx('ap-dj-wave', grab && 'is-grab')}
+              onPointerDown={(e) => onWaveDown(e, i)}
+              onPointerMove={onWaveMove}
+              onPointerUp={onWaveUp}
+              onPointerCancel={onWaveUp}
+              title={
+                d.fileId
+                  ? `Deck ${i ? 'B' : 'A'} around the play head (the red line). Blue is bass, orange the mids, white the highs; white lines are beats (tall ones start a bar).${grab ? '\nStopped: drag the waveform to move the track by hand to an exact spot (hold Shift for finer moves), then press CUE or a hot cue.' : ''}`
+                  : undefined
+              }
+            >
+              <span className="ap-dj-wave-letter">{i ? 'B' : 'A'}</span>
+              <canvas ref={scrollRefs[i]} />
+            </div>
+          );
+        })}
+        {!decks[0].fileId && !decks[1].fileId && !decks[0].loading && !decks[1].loading && (
+          <div className="ap-dj-start">
+            <b>Quick start</b>
+            <ol>
+              <li>Load a track on each deck: pick one in a deck&apos;s list, or drag it from Files.</li>
+              <li>Press ▶ on deck A. With the crossfader in the middle you hear both decks.</li>
+              <li>On deck B press Sync, then ▶: it takes A&apos;s tempo and starts on A&apos;s beat.</li>
+              <li>Blend: turn B&apos;s Low down, slide the crossfader over, then swap the bass.</li>
+            </ol>
+            <button type="button" className="ap-link" onClick={() => openGuide('audio-pro-dj')}>
+              Step-by-step guide
+            </button>
           </div>
-        ))}
+        )}
         <div className="ap-dj-zoom">
           {[4, 8, 16, 32].map((z) => (
-            <button key={z} type="button" className={cx(zoomSec === z && 'is-on')} onClick={() => setZoomSec(z)} title={`Show ${z} seconds`}>
+            <button key={z} type="button" className={cx(zoomSec === z && 'is-on')} onClick={() => setZoomSec(z)} title={`Zoom: show ${z} seconds of the tracks around the play head`}>
               {z}s
             </button>
           ))}
-          <button type="button" className={cx(quantize && 'is-on')} aria-pressed={quantize} onClick={() => setQuantize((v) => !v)} title="Quantize: cues and loops land on the beat grid">
-            Q
-          </button>
+          <label
+            className={cx('ap-dj-q', qRes > 0 && 'is-on')}
+            title={'Quantize: cue points, hot cues and loops land exactly on the beat grid (in steps of 1, ½ or ¼ beat), and a deck you start while the other plays waits for the beat so the two are in time.\nOff: everything happens exactly where and when you click. Hold Alt while you click CUE, a hot cue or a loop to ignore Quantize just once.'}
+          >
+            Quantize
+            <select value={qRes} onChange={(e) => setQRes(Number(e.target.value))} aria-label="Quantize">
+              <option value={0}>Off</option>
+              <option value={1}>1 beat</option>
+              <option value={0.5}>½ beat</option>
+              <option value={0.25}>¼ beat</option>
+            </select>
+          </label>
         </div>
       </div>
       <div className="ap-dj-main">
@@ -773,15 +978,34 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
             {channel(0)}
             <div className="ap-mixer-master">
               <span className="ap-chan-letter">M</span>
-              <Knob label="Master" value={masterDb} min={-24} max={6} reset={0} step={0.1} onChange={setMasterDb} format={(v) => `${dbText(v)} dB`} size={34} />
+              <Knob label="Master" value={masterDb} min={-24} max={6} reset={0} step={0.1} onChange={setMasterDb} format={(v) => `${dbText(v)} dB`} size={34} help="The overall output level. Keep the master meters out of the red at the loudest moments." />
               <div className="ap-master-meters">
                 <Meter height={180} handle={(h) => (meters.current[2] = h)} label="Master left" />
                 <Meter height={180} handle={(h) => (meters.current[3] = h)} label="Master right" />
               </div>
-              <button type="button" className={cx('ap-btn', 'ap-text', splitCue && 'is-on')} aria-pressed={splitCue} onClick={() => setSplitCue((v) => !v)} title="Split cue: master on the left ear, headphone cue on the right (one output, a split cable or headset)">
+              <button
+                type="button"
+                className={cx('ap-both', bothRunning && 'is-on')}
+                disabled={!loadedDecks.length}
+                onClick={playBoth}
+                title={
+                  bothRunning
+                    ? 'Stop both decks (Space)'
+                    : 'Play both decks together (Space): they start at exactly the same moment. If one is already playing, the other joins on its beat when Quantize or Sync is on. Keep the crossfader in the middle to hear both.'
+                }
+              >
+                {bothRunning ? <Pause size={13} /> : <Play size={13} />} A+B
+              </button>
+              <button
+                type="button"
+                className={cx('ap-btn', 'ap-text', splitCue && 'is-on')}
+                aria-pressed={splitCue}
+                onClick={() => setSplitCue((v) => !v)}
+                title="Split cue, for headphones on one output: the left ear plays the main mix (what the audience hears), the right ear plays the decks whose headphone buttons are on. Use it to get the next track ready."
+              >
                 <Headphones size={13} /> Split
               </button>
-              <button type="button" className={cx('ap-rec', recording !== null && 'is-on')} onClick={() => void toggleRec()} title="Record the master output; the take is added to Files">
+              <button type="button" className={cx('ap-rec', recording !== null && 'is-on')} onClick={() => void toggleRec()} title={recording !== null ? 'Stop recording: the mix is added to Files' : 'Record the mix (the master output). Click again to stop; the recording is added to Files, where you can edit or export it.'}>
                 {recording !== null ? <Square size={12} /> : <Circle size={12} />} <span ref={recRef}>{recording !== null ? '0:00' : 'Rec'}</span>
               </button>
             </div>
@@ -789,15 +1013,28 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
           </div>
           <div className="ap-xfader">
             <span>A</span>
-            <Fader horizontal label="Crossfader" value={xf} min={-1} max={1} reset={0} step={0.01} onChange={setXf} format={(v) => (Math.abs(v) < 0.01 ? 'Centre' : v < 0 ? `A ${Math.round(-v * 100)}` : `B ${Math.round(v * 100)}`)} length={200} ticks={[0]} />
+            <Fader
+              horizontal
+              label="Crossfader"
+              value={xf}
+              min={-1}
+              max={1}
+              reset={0}
+              step={0.01}
+              onChange={setXf}
+              format={(v) => (Math.abs(v) < 0.01 ? 'Centre' : v < 0 ? `A ${Math.round(-v * 100)}` : `B ${Math.round(v * 100)}`)}
+              length={200}
+              ticks={[0]}
+              help="Blends the two decks: all the way left you hear only A, all the way right only B, in the middle both. Slide it slowly for a smooth mix, quickly for a cut."
+            />
             <span>B</span>
-            <select value={curve} onChange={(e) => setCurve(e.target.value as XfCurve)} aria-label="Crossfader curve" title="Crossfader curve: smooth (constant power) for blends, sharp cut for scratching">
+            <select value={curve} onChange={(e) => setCurve(e.target.value as XfCurve)} aria-label="Crossfader curve" title="Crossfader curve: Smooth keeps the loudness even through a blend; Linear is a plain fade; Cut switches over as soon as you move it off the edge (for scratching)">
               <option value="smooth">Smooth</option>
               <option value="linear">Linear</option>
               <option value="cut">Cut</option>
             </select>
           </div>
-          <p className="ap-hint ap-dj-keys">Q/W/E play·cue·sync A · P/O/I B · 1–4 / 7–0 hot cues · ←/→ crossfader · Z–, pads</p>
+          <p className="ap-hint ap-dj-keys">Space both decks · Q/W/E play·cue·sync A · P/O/I B · 1–4 / 7–0 hot cues (Alt: exactly here) · ←/→ crossfader · Z–, pads</p>
         </div>
         {deckPanel(1)}
       </div>
@@ -806,7 +1043,7 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
         mixer={mixer}
         decks={samplerDecks}
         active={active}
-        quantize={quantize}
+        quantize={qRes > 0}
         onError={onError}
         showView={showView}
         keyRef={padKeys}

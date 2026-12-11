@@ -12,7 +12,7 @@ import './help.css';
 
 /** "Studio: the waveform editor" → "The waveform editor" (the group heading already says Studio). */
 const tocTitle = (t: string) => {
-  const rest = t.replace(/^(Studio|Pro Photo): /, '');
+  const rest = t.replace(/^(Studio|Pro Photo|Audio Pro): /, '');
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 };
 

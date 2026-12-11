@@ -37,13 +37,13 @@ export const SECTIONS: GuideSection[] = [
             [<>Presentations</>, <>PowerPoint (.pptx), including Google Slides decks downloaded as PowerPoint: slides, text, shapes, pictures, tables, themes, transitions and a slide show. See <Go to="slides">Presentations</Go>.</>],
             [<>Databases</>, <>SQLite and LiteDB (.sqlite, .db, …): browse tables, edit rows and run SQL. See <Go to="databases">Databases</Go>.</>],
             [<>Photos</>, <>Quick edits for any photo; a layered Photoshop-style editor in the desktop app. See <Go to="photo-quick">Photos</Go> and <Go to="photo-pro">Pro Photo</Go>.</>],
-            [<>Video &amp; audio</>, <>Quick trims and conversions; a multi-track editor with a mixing console (Studio) in the desktop app. See <Go to="video-quick">Video &amp; audio</Go> and <Go to="studio">Studio</Go>.</>],
+            [<>Video &amp; audio</>, <>Quick trims and conversions; in the desktop app, a multi-track video editor with a mixing console (Studio) and a sound workshop with multitrack mixing, DJ decks and beats (Audio Pro). See <Go to="video-quick">Video &amp; audio</Go>, <Go to="studio">Studio</Go> and <Go to="audio-pro">Audio Pro</Go>.</>],
           ]}
         />
         <h3>Web version and desktop app</h3>
         <p>
-          The web version and the desktop app (Windows and macOS) share the same editors. The desktop app adds two professional workspaces,{' '}
-          <Go to="photo-pro">Pro Photo</Go> and <Go to="studio">Studio</Go>, plus opening files from Explorer/Finder, a native menu and automatic
+          The web version and the desktop app (Windows and macOS) share the same editors. The desktop app adds three professional workspaces,{' '}
+          <Go to="photo-pro">Pro Photo</Go>, <Go to="studio">Studio</Go> and <Go to="audio-pro">Audio Pro</Go>, plus opening files from Explorer/Finder, a native menu and automatic
           updates. On the web home screen, <Ui>Download for Windows</Ui> / <Ui>Download for Mac</Ui> fetches the latest production installer (and asks
           which architecture when more than one is available). Licenses are sold at{' '}
           <a href="https://license.bretttomita.com" target="_blank" rel="noopener noreferrer">license.bretttomita.com</a>. Sections that only apply to
@@ -282,6 +282,11 @@ export const SECTIONS: GuideSection[] = [
           <li>
             The shield button sets what else it may do: delete and rename files, run commands and tests in the opened folder, and search the web. Each can be
             off, ask every time, ask once per session, or be allowed without asking. <Ui>Stop</Ui> ends a turn (and a running command) at any time.
+          </li>
+          <li>
+            A turn has no step limit: the agent keeps working until the task is done, you press <Ui>Stop</Ui>, or your usage runs out. If it is sent
+            too many requests at once it waits and tries again by itself. If it repeats the same action over and over it pauses: send <Ui>continue</Ui>,
+            or tell it what to do differently.
           </li>
           <li>
             It works on documents too: a text, Word, OpenDocument or Rich Text file open in a tab, or one in the opened folder. Its changes keep
@@ -1599,6 +1604,423 @@ export const SECTIONS: GuideSection[] = [
     ),
   },
 
+  // ───────────────────────────── Audio Pro ─────────────────────────────
+  {
+    id: 'audio-pro',
+    group: 'Audio Pro (sound & DJ)',
+    title: 'Audio Pro: overview',
+    desktop: true,
+    keywords: 'audio pro sound music editor daw multitrack dj mix beats files session tooltip help',
+    body: (
+      <>
+        <p>
+          Audio Pro is a workshop for sound and music with four views. <b>Edit</b> works on one file in detail, the <b>Multitrack</b> arranges and
+          mixes several files in time, <b>DJ</b> plays two tracks live and blends them, and <b>Sounds</b> makes beats, basslines and effects in any
+          tempo. Everything you make becomes a file in the <Ui>Files</Ui> list, ready for another view or to save.
+        </p>
+        <h3>Opening Audio Pro</h3>
+        <ul>
+          <li>Open a sound file (an MP3 or WAV, for example): it opens in Audio Pro.</li>
+          <li>For a video, click <Ui>Audio Pro</Ui> in the status bar to work on its sound.</li>
+          <li>Add more files by dropping them on the window, or with <Ui>Add</Ui> above the Files list. A video file adds its sound.</li>
+        </ul>
+        <h3>The window</h3>
+        <Defs
+          rows={[
+            [<>Views</>, <>The tabs at the top: <Ui>Edit</Ui>, <Ui>Multitrack</Ui>, <Ui>DJ</Ui> and <Ui>Sounds</Ui>. Each view stays as you left it when you switch.</>],
+            [<>Files</>, <>Every sound in this session, on the left. Drag one onto a Multitrack track or a DJ deck. <K>F2</K> renames it; <K>Delete</K> removes it from the session (not from your disk). A dot means it changed since it was opened or saved.</>],
+            [<>Guide</>, <>The <Ui>Guide</Ui> button (top right) opens the page of this guide for the view you are in.</>],
+            [<>Tooltips</>, <>Point at any button, knob or fader to see what it does. Knobs and faders also show their value.</>],
+          ]}
+        />
+        <h3>Knobs and faders</h3>
+        <ul>
+          <li>Drag a knob up or down to turn it (hold <K>Shift</K> for fine moves), or point at it and use the mouse wheel or the arrow keys.</li>
+          <li>Drag a fader along its slot, or click the slot to jump there.</li>
+          <li><b>Double-click</b> either to put it back to its starting value.</li>
+        </ul>
+        <h3>Saving</h3>
+        <p>
+          <Ui>Save as / Convert</Ui> (<Keys k="Ctrl+Shift+S" />) opens <Ui>Export audio</Ui>: pick which file of the session to save, its name and its
+          format. WAV and FLAC keep every detail (FLAC is about half the size); MP3, M4A, AAC, OGG and Opus are much smaller. Bounces, recordings and
+          sounds you make are files in the session too, so they are saved the same way.
+        </p>
+        <h3>Where to start</h3>
+        <Defs
+          rows={[
+            [<>Clean up or shorten one recording</>, <><Go to="audio-pro-edit">Edit</Go></>],
+            [<>Layer sounds in time: a beat under a vocal, music under a voice-over</>, <><Go to="audio-pro-multitrack">Multitrack</Go></>],
+            [<>Blend two songs like a DJ</>, <><Go to="audio-pro-dj">DJ: your first mix</Go></>],
+            [<>Get a beat, a dubstep wub or a sound effect</>, <><Go to="audio-pro-sounds">Sounds</Go></>],
+          ]}
+        />
+      </>
+    ),
+  },
+  {
+    id: 'audio-pro-edit',
+    group: 'Audio Pro (sound & DJ)',
+    title: 'Audio Pro: editing a sound file',
+    desktop: true,
+    keywords: 'edit waveform select selection cut copy paste mix paste delete trim silence fade normalize louder quieter effects eq filter compressor limiter gate noise reduction hiss reverb echo pitch tempo speed reverse mono stereo resample markers analysis loudness lufs peak tempo key spectral zoom',
+    body: (
+      <>
+        <p>
+          The Edit view works on one file at a time, the one selected in <Ui>Files</Ui>. Select part of the waveform to cut, copy, paste or delete
+          it, or to put an effect on just that part; with nothing selected, effects change the whole file. Every edit can be undone.
+        </p>
+        <Note>The keyboard shortcuts work once the Edit view has the focus: click the waveform first.</Note>
+        <h3>Reading the waveform</h3>
+        <Defs
+          rows={[
+            [<>Yellow line</>, <>The cursor: where playback starts and where pasted sound goes.</>],
+            [<>White line</>, <>The playhead, while playing.</>],
+            [<>Blue tint</>, <>The selection.</>],
+            [<>Red peaks</>, <>The sound is at full scale there and may distort (clipping).</>],
+            [<>Flags on the ruler</>, <>Markers (dashed lines).</>],
+            [<>Overview</>, <>The strip above the waveform shows the whole file; the bright box is the part on screen. Click or drag it to move there.</>],
+          ]}
+        />
+        <h3>Selecting, listening and moving around</h3>
+        <ul>
+          <li>Click to place the cursor; drag to select. <K>Shift</K>-click moves the nearer edge of the selection (or selects from the cursor). Double-click or <Keys k="Ctrl+A" /> selects everything; <K>Esc</K> clears it.</li>
+          <li><K>Space</K> plays from the cursor, or just the selection. <Ui>Loop</Ui> repeats the selection. Click the waveform while playing to carry on from there.</li>
+          <li>The mouse wheel scrolls; <K>Ctrl</K> + wheel zooms around the pointer; <K>+</K> and <K>−</K> zoom, and <Ui>Zoom to selection</Ui> fills the view with it. Zoomed right in, each sample is a dot.</li>
+          <li><K>Home</K> and <K>End</K> go to the start and the end. The spectral view shows pitch over time instead: low sounds at the bottom, brighter is louder.</li>
+        </ul>
+        <h3>Editing</h3>
+        <Defs
+          rows={[
+            [<>Cut · Copy · Paste</>, <><Keys k="Ctrl+X" />, <Keys k="Ctrl+C" />, <Keys k="Ctrl+V" />. Paste inserts at the cursor or replaces the selection; the clipboard also works between files.</>],
+            [<>Mix paste</>, <><Keys k="Ctrl+Shift+V" /> lays the clipboard over the sound from the cursor, without changing the length: for example a sound effect on top of music.</>],
+            [<>Delete · Trim</>, <><K>Delete</K> removes the selection; <Ui>Trim to selection</Ui> (<Keys k="Ctrl+T" />) keeps only the selection.</>],
+            [<>Silence</>, <>Makes the selection silent, keeping its length.</>],
+            [<>Snap to zero crossings</>, <>The magnet (on to start with) moves the edges of cuts and pastes to where the wave crosses zero, so the joins do not click.</>],
+            [<>Process</>, <>Reverse, invert polarity and remove DC offset; convert to mono or stereo and swap left and right; resample to another sample rate (the pitch and length stay the same).</>],
+            [<>Undo · Redo</>, <><Keys k="Ctrl+Z" /> and <Keys k="Ctrl+Y" />. Every edit is one step; point at the buttons to see which.</>],
+          ]}
+        />
+        <h3>Effects</h3>
+        <p>
+          In the <Ui>Effects</Ui> tab, pick an effect and set it. <Ui>Preview</Ui> plays the first seconds with the effect, and you hear changes as you
+          make them; <Ui>Apply</Ui> puts it on the selection, or on the whole file if nothing is selected. <Ui>Reset</Ui> brings back its starting
+          settings. Point at any setting to see what it does.
+        </p>
+        <Defs
+          rows={[
+            [<>Amplitude</>, <><Ui>Amplify</Ui> (louder or quieter by a number of dB), <Ui>Normalize</Ui> (the loudest peak, or the average loudness, reaches the level you pick), <Ui>Fade in</Ui> and <Ui>Fade out</Ui>.</>],
+            [<>EQ &amp; filters</>, <><Ui>Parametric EQ</Ui> shapes the tone, with a curve to show it; <Ui>Filter</Ui> keeps only the lows, the highs or a band, or cuts out one note (notch).</>],
+            [<>Dynamics</>, <><Ui>Compressor</Ui> evens out the level, <Ui>Limiter</Ui> stops peaks going over a ceiling, <Ui>Noise gate</Ui> silences the quiet gaps.</>],
+            [<>Restoration</>, <><Ui>Noise reduction</Ui> removes steady hiss or hum. It needs a noise print first: see the recipe below.</>],
+            [<>Reverb &amp; delay</>, <>The sound of a room, and echoes.</>],
+            [<>Modulation</>, <>Chorus, flanger and tremolo (movement), saturation (warmth and grit), and stereo width and pan.</>],
+            [<>Time &amp; pitch</>, <><Ui>Pitch shift</Ui> (higher or lower, same length), <Ui>Change tempo</Ui> (faster or slower, same pitch, or to a target BPM) and <Ui>Change speed</Ui> (both at once, like a record).</>],
+            [<>Generate</>, <><Ui>Tone, noise or silence…</Ui> inserts a test tone, noise or silence at the cursor.</>],
+          ]}
+        />
+        <h3>Analysis and markers</h3>
+        <p>
+          <Ui>Analyze</Ui> (in the <Ui>Analysis</Ui> tab) measures the loudness in LUFS, the peaks and any clipping, and for the whole file also the
+          tempo and the key. Streaming services aim for about −14 LUFS with peaks no higher than −1 dBTP. <K>M</K> adds a marker at the cursor (or
+          where it is playing); in the <Ui>Markers</Ui> tab, click a marker's time to jump there or type to rename it. WAV files keep markers as cue
+          points.
+        </p>
+        <h3>Recipes</h3>
+        <Defs
+          rows={[
+            [<>Remove the silence at the start</>, <>Click the waveform and press <K>Home</K>. Zoom in until you see where the sound begins, <K>Shift</K>-click just before it, and press <K>Delete</K>.</>],
+            [<>Make it louder</>, <>With nothing selected: <Ui>Effects ▸ Normalize</Ui>, Peak, −1 dB, <Ui>Apply</Ui>. For streaming, normalize to Loudness −14 instead, then use the <Ui>Limiter</Ui> with a ceiling of −1.</>],
+            [<>Cut out a part</>, <>Drag across it, press <K>Space</K> to check, then <K>Delete</K>. To move it instead: <Keys k="Ctrl+X" />, click the new spot, <Keys k="Ctrl+V" />.</>],
+            [<>Remove hiss</>, <>Select a pause with only noise in it (at least 0.1 s), open <Ui>Noise reduction</Ui> and press <Ui>Capture noise print</Ui>. Click the waveform to clear the selection, <Ui>Preview</Ui>, adjust, and <Ui>Apply</Ui>.</>],
+            [<>Fade out the ending</>, <>Select from where the fade should start to the end of the file, then <Ui>Effects ▸ Fade out ▸ Apply</Ui>.</>],
+          ]}
+        />
+      </>
+    ),
+  },
+  {
+    id: 'audio-pro-multitrack',
+    group: 'Audio Pro (sound & DJ)',
+    title: 'Audio Pro: arranging on the multitrack',
+    desktop: true,
+    keywords: 'multitrack arrange clip track timeline snap snapping grid magnet playhead place precisely exact position nudge move start time trim fade split duplicate bounce bpm bar beat tempo',
+    body: (
+      <>
+        <p>
+          The Multitrack plays several files at once, each on its own track, so you can line them up in time: a beat under a vocal, music under a
+          voice-over, or a song built from parts. Your files are never changed; when the mix sounds right, <Ui>Bounce</Ui> turns it into one new file.
+        </p>
+        <h3>Your first arrangement</h3>
+        <Steps>
+          <li>Drag a file from <Ui>Files</Ui> onto a track, or onto the space below the last track for a new one. The first file sets the session tempo (<Ui>BPM</Ui>), so the numbered bars on the ruler match its beat.</li>
+          <li>Press <K>Space</K> to play and stop. The white line is the <b>playhead</b>, where playback starts: click the ruler or an empty part of a track to move it.</li>
+          <li>Drag a clip to move it in time, or up and down onto another track. Drag its left or right edge to trim it, and the small handles at its top corners to fade it in or out.</li>
+          <li>Set each track's level and sound in the mixer under the tracks (see <Go to="audio-pro-mixer">the mixer</Go>).</li>
+          <li>Click <Ui>Bounce</Ui>: the whole mix becomes a new file in Files, ready to edit, play on a DJ deck or save.</li>
+        </Steps>
+        <h3>Placing a clip exactly where you want it</h3>
+        <p>
+          The numbered lines on the ruler are <b>bars</b>; the faint lines between them are <b>beats</b>. While snapping is on (the magnet button), a
+          clip you drag lands on the grid, but it also sticks to the playhead and to the start or end of other clips as it comes near them, even
+          between grid lines. While you drag, a yellow label shows the exact start time and bar, and a dashed line shows what the clip stuck to.
+        </p>
+        <Defs
+          rows={[
+            [<>Line it up with a spot in another track</>, <>Put the playhead on the spot (click the ruler, then fine-tune with <K>←</K> / <K>→</K> while no clip is selected). Drag the clip close to it and it snaps on, or select the clip and press <K>P</K> (<Ui>Move to playhead</Ui>).</>],
+            [<>A finer grid</>, <>The list next to the magnet sets the grid: <Ui>Bar</Ui>, <Ui>Beat</Ui>, or ½, ¼, ⅛ or 1/16 of a beat. Zoom in for more detail with the zoom buttons or <K>Ctrl</K> + mouse wheel.</>],
+            [<>Anywhere at all</>, <>Hold <K>Alt</K> while you drag or drop to place a clip freely, or click the magnet to turn snapping off.</>],
+            [<>To the millisecond</>, <>Select the clip and type a time in <Ui>Start</Ui> in the toolbar, such as <code>1:23.456</code> or <code>83.456</code> (seconds), then press <K>Enter</K>. <K>Esc</K> cancels.</>],
+            [<>Nudging</>, <><K>←</K> / <K>→</K> move the selected clip to the previous or next grid line (10 ms steps with snapping off). <Keys k="Shift+←" /> / <Keys k="Shift+→" /> move it a bar, <Keys k="Alt+←" /> / <Keys k="Alt+→" /> 1 ms.</>],
+          ]}
+        />
+        <Tip>Every move, trim and nudge can be undone with <Keys k="Ctrl+Z" />.</Tip>
+        <h3>Editing clips and tracks</h3>
+        <Defs
+          rows={[
+            [<>Select</>, <>Click a clip. Its <Ui>Start</Ui> and <Ui>Gain</Ui> appear in the toolbar.</>],
+            [<>Split (S)</>, <>Cuts the selected clip in two at the playhead (with no clip selected, every clip under the playhead), so the parts can be moved, faded or deleted separately.</>],
+            [<>Duplicate (Ctrl+D)</>, <>Puts a copy right after the clip, for example to repeat a beat.</>],
+            [<>Delete (Del)</>, <>Removes the clip from the track; its file stays in Files.</>],
+            [<>Gain</>, <>Makes one clip louder or quieter, in dB, without moving the track's fader.</>],
+            [<>Tracks</>, <>Click a track's name to rename it. <Ui>M</Ui> mutes it, <Ui>S</Ui> solos it (you hear only the soloed tracks) and the bin removes it. <Ui>Track</Ui> (under the names) adds one.</>],
+          ]}
+        />
+        <h3>Tempo and bars</h3>
+        <p>
+          <Ui>BPM</Ui> and the time signature (<Ui>4/4</Ui> and so on) set where bars and beats fall. Changing them moves the grid, not your clips. If
+          the bars do not match the music, type the song's tempo in BPM.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'audio-pro-mixer',
+    group: 'Audio Pro (sound & DJ)',
+    title: 'Audio Pro: the multitrack mixer',
+    desktop: true,
+    keywords: 'mixer channel strip fader knob trim low cut eq high mid low compressor comp reverb delay echo send pan master limiter meter level db',
+    body: (
+      <>
+        <p>
+          The mixer sits under the tracks; the sliders button at the top right shows or hides it. Each track has a <b>channel strip</b>, and the{' '}
+          <b>Master</b> strip on the right sets the whole mix. You hear every change straight away while it plays.
+        </p>
+        <h3>A track's strip, from top to bottom</h3>
+        <Defs
+          rows={[
+            [<>Trim</>, <>The track's level before anything else. Turn a quiet or loud file up or down to match the others.</>],
+            [<>Low cut</>, <>Removes rumble below the frequency you set. 80–120 Hz cleans up voices and most instruments; leave it off for bass and kick drums.</>],
+            [<>High · Mid · Low</>, <>The EQ (tone): treble and air, the body of voices and instruments, and bass. Cut a little to make room for another track; boost a little to bring one forward.</>],
+            [<>Comp</>, <>A compressor: evens out loud and quiet moments so the track sits steadily in the mix. 20–40 is gentle.</>],
+            [<>Reverb · Delay</>, <>How much of the track goes into the shared reverb (a room or hall) and the shared echo (timed to the tempo). Their size, time and repeats are set on the Master strip.</>],
+            [<>Pan</>, <>Places the track between the left and right speakers.</>],
+            [<>Fader and meter</>, <>The track's volume (0 dB leaves it as it is) and its level while playing.</>],
+            [<>M · S</>, <>Mute and solo, the same as beside the track's name.</>],
+          ]}
+        />
+        <h3>Master</h3>
+        <Defs
+          rows={[
+            [<>Rev size</>, <>How long the reverb rings: short is a small room, long a big hall.</>],
+            [<>Dly time · Feedback</>, <>The time between echoes (in beats) and how many times they repeat.</>],
+            [<>Limiter −1 dB</>, <>Keeps the mix from going over −1 dB, so loud moments do not distort. Leave it on.</>],
+            [<>Master fader</>, <>The level of the whole mix, and of a bounce.</>],
+          ]}
+        />
+        <h3>Reading the meters</h3>
+        <p>
+          Each meter shows the level while playing: <b>green</b> is fine, <b>yellow</b> is loud and <b>red</b> is close to distorting. Keep the loudest
+          moments of each track in the green or low yellow and let the master limiter catch the peaks.
+        </p>
+        <Tip title="A beat under a vocal:">
+          Vocal: Low cut 100 Hz, Comp 30, Reverb 15%. Beat: Mid −3 dB to make room for the voice. Then balance the two faders until the words are
+          clear over the beat.
+        </Tip>
+      </>
+    ),
+  },
+  {
+    id: 'audio-pro-dj',
+    group: 'Audio Pro (sound & DJ)',
+    title: 'Audio Pro: DJ, your first mix',
+    desktop: true,
+    keywords: 'dj decks mix blend beatmatch beat match sync tempo bpm crossfader play both decks at once same time a+b quantize transition first mix',
+    body: (
+      <>
+        <p>
+          The DJ view has two decks, <b>A</b> on the left and <b>B</b> on the right, with a mixer between them. While one track plays, you get the
+          next one ready on the other deck and blend from one into the other, so the music never stops. These steps make a first mix.
+        </p>
+        <Steps>
+          <li>Load a track on each deck: pick it in the deck's list at the top, or drag it from Files onto the deck. Its tempo (BPM), beat grid and key are worked out as it loads.</li>
+          <li>Play deck A with its ▶ button (or <K>Q</K>). Slide the crossfader (bottom middle) all the way to <b>A</b>.</li>
+          <li>On deck B press <Ui>Sync</Ui> (or <K>I</K>): B takes A's tempo, so the two beats run at the same speed.</li>
+          <li>Start B on the beat: press its ▶ (or <K>P</K>). With <Ui>Quantize</Ui> on (it is, to start with) B waits for A's next beat and starts in time with it; its play button blinks while it waits.</li>
+          <li>Blend: turn B's <Ui>Low</Ui> knob all the way down so the two basslines do not clash, and slide the crossfader slowly to the middle. Then turn A's Low down and B's Low back up, and slide the rest of the way to B.</li>
+          <li>Stop A, load the next track on it, and do the same from B to A.</li>
+        </Steps>
+        <Tip title="Start B at its best moment:">
+          Before the mix, play B (crossfader on A, so nobody hears it) and press an empty hot-cue pad where you want to come in, for example the first
+          beat of the chorus. In the mix, press that pad: B jumps there and starts on A's beat.
+        </Tip>
+        <h3>Playing both decks at once</h3>
+        <p>
+          <Ui>A+B</Ui> in the middle of the mixer (or <K>Space</K>) starts both decks at exactly the same moment, each from where it is. If one deck is
+          already playing, the other joins on its beat (when Quantize or Sync is on). Press it again to stop both. Leave the crossfader in the middle to
+          hear both.
+        </p>
+        <h3>Reading the screen</h3>
+        <Defs
+          rows={[
+            [<>Scrolling waveforms</>, <>The top of the view shows each deck around its play head (the red line). Blue is bass, orange the mids and white the highs; the white lines are beats, and the tall ones start a bar. When the two decks are in time, their beat lines move together.</>],
+            [<>Moving a stopped track by hand</>, <>Drag a stopped deck's waveform left or right to move through the track to an exact spot (hold <K>Shift</K> for fine moves). <Ui>4s</Ui> to <Ui>32s</Ui> zoom the waveforms.</>],
+            [<>Overview</>, <>Under each deck's title, the whole track: click to jump anywhere. Coloured ticks are hot cues.</>],
+            [<>BPM and key</>, <>The tempo now (with the tempo fader's change in %), and the musical key in Camelot notation. The key turns <b>green</b> when it sounds good with the other deck and <b>orange</b> when it may clash.</>],
+            [<>Time</>, <>Time played and time left.</>],
+          ]}
+        />
+        <p>Next: <Go to="audio-pro-dj-controls">every deck and mixer control</Go>, and <Go to="audio-pro-pads">the beat player and sample pads</Go> to play over your mix.</p>
+      </>
+    ),
+  },
+  {
+    id: 'audio-pro-dj-controls',
+    group: 'Audio Pro (sound & DJ)',
+    title: 'Audio Pro: DJ decks and mixer, control by control',
+    desktop: true,
+    keywords: 'hot cue cue point loop quantize sync key lock keylock tempo fader range nudge pitch bend jog wheel scratch eq kill filter fx echo reverb headphones pfl split cue crossfader curve record rec master eject',
+    body: (
+      <>
+        <h3>On each deck</h3>
+        <Defs
+          rows={[
+            [<>Track list · Eject</>, <>Puts a track from Files on the deck, or takes it off (it stays in Files).</>],
+            [<>▶ Play / pause</>, <>Deck A: <K>Q</K>, deck B: <K>P</K>. Started while the other deck plays, it waits for the beat when Quantize or Sync is on, and blinks while it waits; click again to cancel.</>],
+            [<>CUE</>, <>Deck A: <K>W</K>, deck B: <K>O</K>. While stopped, it makes where the deck is the cue point. While playing, it jumps back to the cue point and stops there, ready to start again. To mark a spot while playing, use a hot cue.</>],
+            [<>Hot cues 1–4</>, <>Deck A: keys <K>1</K>–<K>4</K>, deck B: <K>7</K>, <K>8</K>, <K>9</K>, <K>0</K>. An empty pad (dashed) saves where the deck is, playing or stopped. A saved pad shows its time: press it to jump there and play. <K>Alt</K>-click saves the current position over it, and <K>Shift</K>-click or right-click clears it.</>],
+            [<>Loops</>, <><Ui>1</Ui> to <Ui>16</Ui> repeat that many beats until you click the button again; <Ui>½</Ui> and <Ui>×2</Ui> halve or double a running loop. Use one to make an intro or ending last longer while you mix.</>],
+            [<>Sync</>, <>Deck A: <K>E</K>, deck B: <K>I</K>. Gives this deck the other deck's tempo and lines its beat up, then follows the other deck's tempo until you move this deck's tempo fader.</>],
+            [<>Key (key lock)</>, <>Keeps the pitch when you change the tempo, so voices do not sound higher or lower. Off, the deck behaves like a record: faster also sounds higher.</>],
+            [<>÷2 · ×2</>, <>Fix a tempo that was detected at double or half speed, so Sync and the beat grid match the music.</>],
+            [<>Tempo fader and range</>, <>Speeds the track up or slows it down. The list above it sets the range: ±8% for fine control, ±16% or ±50% for bigger changes. Double-click to go back to the original tempo.</>],
+            [<>Nudge (hold)</>, <>Slows the deck down or speeds it up a little while you hold the button, to bring its beat back in line with the other deck.</>],
+            [<>Jog wheel</>, <>Drag the centre to scratch (or to move through a stopped track); drag the rim while it plays to speed it up or slow it down for a moment.</>],
+          ]}
+        />
+        <h3>Quantize</h3>
+        <p>
+          <Ui>Quantize</Ui> (top right, over the waveforms) makes cue points, hot cues and loops land on the beat grid, in steps of 1, ½ or ¼ beat,
+          and makes a deck you start while the other plays wait for the beat. Set it to <Ui>Off</Ui> to do everything exactly where and when you
+          press. To do one thing exactly without turning it off, hold <K>Alt</K>: <K>Alt</K>-click a hot cue or CUE, or press <Keys k="Alt+1" />,{' '}
+          <Keys k="Alt+W" /> and so on.
+        </p>
+        <h3>The mixer</h3>
+        <Defs
+          rows={[
+            [<>Trim</>, <>The deck's input level. Use it to make the two tracks equally loud before you blend.</>],
+            [<>High · Mid · Low</>, <>The EQ. All the way left removes that part of the sound (a "kill"); right boosts it a little. Low is the bass and kick, Mid the vocals and synths, High the hi-hats and air.</>],
+            [<>Filter</>, <>One knob: left makes the sound muffled (only bass left), right makes it thin (no bass), the centre is off. Great for build-ups and smooth changes.</>],
+            [<>FX</>, <>Pick <Ui>Echo</Ui> (repeats in time with the beat; choose ¼ to 2 beats) or <Ui>Reverb</Ui> (a big room), then turn up the <Ui>FX</Ui> knob.</>],
+            [<>Headphones · Split</>, <>Pre-listening, to get the next track ready before the audience hears it. The computer has one sound output, so turn on <Ui>Split</Ui>: the left side then plays the main mix and the right side the decks whose headphone button is on (both in mono). With headphones on, you hear the next track in one ear.</>],
+            [<>Channel fader</>, <>The deck's volume in the mix, with its meter.</>],
+            [<>Master · A+B · Rec</>, <><Ui>Master</Ui> sets the overall level; keep the master meters out of the red. <Ui>A+B</Ui> plays or stops both decks together. <Ui>Rec</Ui> records what you hear; click it again to stop, and the recording is added to Files.</>],
+            [<>Crossfader and curve</>, <>Blends A (left) and B (right). <Ui>Smooth</Ui> keeps the loudness even through a blend, <Ui>Linear</Ui> is a plain fade and <Ui>Cut</Ui> switches as soon as you move it off the edge (for scratching). <K>←</K> / <K>→</K> move it.</>],
+          ]}
+        />
+        <p>Keys for everything are listed in <Go to="shortcuts">Keyboard shortcuts</Go>.</p>
+      </>
+    ),
+  },
+  {
+    id: 'audio-pro-sounds',
+    group: 'Audio Pro (sound & DJ)',
+    title: 'Audio Pro: beats, wubs and sounds',
+    desktop: true,
+    keywords: 'sounds beats drum machine drum pattern step sequencer wub wobble dubstep bass growl reese 808 acid riser air horn siren laser impact computer sounds bleeps 8-bit robot background rain vinyl crackle tempo key camelot tap add to files my beats loop one-shot',
+    body: (
+      <>
+        <p>
+          The Sounds view makes beats and sounds at any tempo and key: drum beats in two dozen styles (house, techno, hip-hop, trap, dubstep, drum
+          &amp; bass, reggaeton and more), wubs and basslines, DJ effects such as air horns and risers, computer sounds, and backgrounds such as
+          vinyl crackle and rain. They are made on your computer, so every part of them can be changed.
+        </p>
+        <h3>Make a sound and use it</h3>
+        <Steps>
+          <li>Pick a beat or a sound in the library. Press <K>Space</K> (or ▶) to hear it; a loop keeps playing and picks up each change you make.</li>
+          <li>Set the tempo: type the <Ui>BPM</Ui>, click <Ui>Tap</Ui> in time with the music, or pick a style's usual tempo. Set the <Ui>Key</Ui>: bass lines and other notes follow it, drums do not.</li>
+          <li>Change it: turn a sound's knobs (speed, shape, cutoff and so on), or edit a beat's pattern (see below). Point at any control to see what it does.</li>
+          <li>Choose a <Ui>Length</Ui> (one loop, or 8 to 64 bars) and click <Ui>Add to Files</Ui>. The new file is named with its tempo and key, ready to drag onto a Multitrack track or a DJ deck, to edit, or to save with Save as.</li>
+        </Steps>
+        <Tip title="Match your track:">
+          Use your track's BPM and key, so the new sound fits it. Files shows them once the track has been measured, for example after loading it on a
+          DJ deck.
+        </Tip>
+        <h3>The sounds</h3>
+        <Defs
+          rows={[
+            [<>Bass &amp; wubs</>, <>The dubstep <b>wub</b> (a bass whose tone wobbles in time with the beat), growls, the Reese bass, sub drops, 808 slides and an acid line.</>],
+            [<>FX &amp; transitions</>, <>Air horn, dub siren, riser and snare-roll build-ups for before a drop, downlifter, impact, reverse cymbal and laser zap.</>],
+            [<>Computer sounds</>, <>Bleeps, 8-bit arpeggio, glitch stutter, data transfer, robot voice, power up and down, sci-fi scanner.</>],
+            [<>Backgrounds</>, <>Vinyl crackle, rain, wind, ocean waves, a pad and a plucked arpeggio, to lay under a mix.</>],
+          ]}
+        />
+        <p>
+          Each sound is a <b>loop</b> or a <b>one-shot</b> (it plays once), and its tags show whether it follows the tempo and the key.{' '}
+          <Ui>Reset</Ui> puts its settings back.
+        </p>
+        <h3>Editing a beat</h3>
+        <Defs
+          rows={[
+            [<>Steps</>, <>Each row is one drum and each square a sixteenth of a bar. Click a square to turn a hit on or off, or drag to paint several. <K>Shift</K>-click makes a soft hit; right-click makes a quick roll.</>],
+            [<>Rows</>, <>Pick the instrument; <Ui>M</Ui> mutes it; the knobs set its level, tuning and length; × removes it. <Ui>+ Instrument</Ui> adds a row.</>],
+            [<>Kit · Swing · Length</>, <>The drum sounds (808, 909, Lo-fi or Heavy), the shuffle (50% is straight) and 1, 2 or 4 bars.</>],
+            [<>Bass line</>, <><Ui>+ Bass line</Ui> adds one: wobble, growl, Reese, sub, 808 or acid. Click a cell for a note, drag up or down to change its pitch, and <K>Shift</K>-click to hold it into the next cell. A wobble bass can wobble at a different speed on each beat: 1/4 is one wub a beat, 1/16 four.</>],
+            [<>Keys</>, <>On a focused square, <K>Enter</K> or <K>Space</K> turns it on or off; on a bass note, <K>↑</K> / <K>↓</K> change its pitch and <K>Delete</K> clears it.</>],
+            [<>Save · Use in DJ</>, <><Ui>Save</Ui> keeps the beat in <Ui>My beats</Ui>. <Ui>Use in DJ</Ui> puts it on the DJ beat player (see <Go to="audio-pro-pads">beat player and pads</Go>).</>],
+          ]}
+        />
+        <Note>Picking a beat sets the BPM (and, if it has a bass line, the key) to the beat's own. Change them after picking it.</Note>
+      </>
+    ),
+  },
+  {
+    id: 'audio-pro-pads',
+    group: 'Audio Pro (sound & DJ)',
+    title: 'Audio Pro: DJ beat player and sample pads',
+    desktop: true,
+    keywords: 'sampler pads sample pad air horn siren riser beat player drum loop dj keys z x c v b n m quantize starter set stop pads edit pads put on pad clock',
+    body: (
+      <>
+        <p>
+          Under the decks, <Ui>Beats &amp; samples</Ui> plays a drum beat and up to eight sound pads over your mix, in time with a deck. They go
+          straight to the master, so the crossfader and channel faders do not change them.
+        </p>
+        <h3>The beat player</h3>
+        <ul>
+          <li>Pick a beat and press ▶: it starts on the next beat. The four lights show the beat of the bar.</li>
+          <li><Ui>A</Ui> or <Ui>B</Ui> follows that deck's tempo and beat (and its key, when <Ui>Key</Ui> is on auto), even while you move its tempo fader. <Ui>Free</Ui> uses a BPM you type.</li>
+          <li>The <Ui>Beat</Ui> knob sets its volume. <Ui>Filter</Ui> (beat only) makes it muffled to the left and thin to the right: start it filtered and turn it back to the centre to bring it in smoothly.</li>
+          <li>The pencil opens the beat in Sounds; change it there and press <Ui>Use in DJ</Ui>.</li>
+        </ul>
+        <h3>The pads</h3>
+        <Defs
+          rows={[
+            [<>Playing a pad</>, <>Click it, or press <K>Z</K> <K>X</K> <K>C</K> <K>V</K> <K>B</K> <K>N</K> <K>M</K> <K>,</K> for pads 1 to 8 while the DJ view has the focus. A lit pad is playing.</>],
+            [<>Loops and one-shots</>, <>A loop starts with one press and stops with the next; a one-shot plays each time you press. With Quantize on, loops and tempo-tied sounds start on the next beat; an air horn, impact or laser fires at once, so the timing is yours.</>],
+            [<>Pads · Stop pads</>, <>The <Ui>Pads</Ui> knob is the volume of every pad; <Ui>Stop pads</Ui> stops them all (the beat carries on).</>],
+            [<>Choosing the sounds</>, <><Ui>Edit pads</Ui>, then pick a sound for each pad (× clears it; the pencil opens it in Sounds). <Ui>Starter set</Ui> loads an air horn, siren, riser, impact, wub, laser, bleeps and vinyl crackle. In Sounds, <Ui>Put on pad</Ui> puts a sound with your settings on the pad you pick.</>],
+            [<>Always in time and in key</>, <>Pads are made at the clock's tempo and key, so they fit whatever is playing.</>],
+            [<>Headphones</>, <>The headphone button sends the beat and pads to your headphones, heard with <Ui>Split</Ui> on (see <Go to="audio-pro-dj-controls">DJ controls</Go>).</>],
+          ]}
+        />
+        <Tip title="A build-up into a drop:">
+          With the Starter set, the riser is pad 3 (<K>C</K>). With Quantize on, press it the number of bars before the drop shown in its{' '}
+          <Ui>Bars</Ui> setting (4 to start with): it starts on the beat and peaks on the drop.
+        </Tip>
+      </>
+    ),
+  },
+
   // ───────────────────────────── Reference ─────────────────────────────
   {
     id: 'shortcuts',
@@ -1653,6 +2075,60 @@ export const SECTIONS: GuideSection[] = [
             ['Delete', 'Delete the selected clip'],
             ['= / -', 'Zoom the timeline in / out'],
             ['Ctrl+Z / Ctrl+Shift+Z', 'Undo / redo'],
+          ]}
+        />
+        <h3>Audio Pro: Multitrack</h3>
+        <Shortcuts
+          rows={[
+            ['Space', 'Play / stop'],
+            ['Home', 'Go to the start'],
+            ['S', 'Split at the playhead'],
+            ['P', 'Move the selected clip to the playhead'],
+            ['← / →', 'Nudge the selected clip to the previous / next grid line (no clip selected: the playhead)'],
+            ['Shift+← / Shift+→', 'Nudge a bar'],
+            ['Alt+← / Alt+→', 'Nudge 1 ms'],
+            ['Alt', 'Hold while dragging or dropping a clip to place it freely (no snapping)'],
+            ['Ctrl+D', 'Duplicate the selected clip'],
+            ['Delete', 'Delete the selected clip'],
+            ['Ctrl+Z / Ctrl+Y', 'Undo / redo'],
+            ['Ctrl+Wheel', 'Zoom the timeline (Shift+Wheel scrolls it)'],
+          ]}
+        />
+        <h3>Audio Pro: DJ</h3>
+        <Shortcuts
+          rows={[
+            ['Space', 'Play / stop both decks together'],
+            ['Q / P', 'Play / pause deck A / deck B'],
+            ['W / O', 'CUE deck A / deck B (Alt: set the cue point exactly here)'],
+            ['E / I', 'Sync deck A / deck B'],
+            ['1 2 3 4', 'Hot cues of deck A (Alt: save exactly here; Shift: clear)'],
+            ['7 8 9 0', 'Hot cues of deck B (Alt: save exactly here; Shift: clear)'],
+            ['← / →', 'Move the crossfader towards A / B'],
+            ['Z X C V B N M ,', 'Sample pads 1–8'],
+          ]}
+        />
+        <h3>Audio Pro: Edit</h3>
+        <Shortcuts
+          rows={[
+            ['Space', 'Play / pause (the selection, or from the cursor)'],
+            ['Ctrl+X / Ctrl+C / Ctrl+V', 'Cut / copy / paste'],
+            ['Ctrl+Shift+V', 'Mix paste: lay the clipboard over the sound'],
+            ['Delete', 'Delete the selection'],
+            ['Ctrl+T', 'Trim to the selection'],
+            ['Ctrl+A / Esc', 'Select everything / clear the selection'],
+            ['Home / End', 'Go to the start / end'],
+            ['= / -', 'Zoom in / out (Ctrl+Wheel zooms around the pointer)'],
+            ['M', 'Add a marker'],
+            ['Ctrl+Z / Ctrl+Y', 'Undo / redo'],
+          ]}
+        />
+        <h3>Audio Pro: Sounds</h3>
+        <Shortcuts
+          rows={[
+            ['Space', 'Play / stop the preview (when no control has the focus)'],
+            ['Enter', 'Turn the focused step on or off'],
+            ['↑ / ↓', 'Raise / lower the focused bass note'],
+            ['Delete', 'Clear the focused bass note'],
           ]}
         />
         <h3>Pro Photo</h3>
@@ -1716,6 +2192,10 @@ export const SECTIONS: GuideSection[] = [
             [<>“No encoder for … is available”</>, <>That codec isn't available on this computer. Pick MP4 (H.264) or WebM in Save as.</>],
             [<>The text I covered in a PDF can still be copied</>, <>White-out hides text but doesn't remove it. See <Go to="pdf">PDF editing</Go>.</>],
             [<>I forgot a file's password</>, <>It can't be recovered; encryption has no back door.</>],
+            [<>Audio Pro: a hot cue jumps to the start of the track</>, <>That pad already holds a cue (a saved pad is filled in and shows its time; an empty one is dashed and says “empty”), so pressing it jumps there. <K>Alt</K>-click it to save the current position over it, or <K>Shift</K>-click or right-click to clear it. See <Go to="audio-pro-dj-controls">DJ controls</Go>.</>],
+            [<>Audio Pro: CUE takes the deck back to the start</>, <>While a deck plays, CUE returns to the cue point and stops (like a CDJ); a freshly loaded track's cue point is its first beat. To mark a spot while playing, use a hot cue.</>],
+            [<>Audio Pro: the Multitrack bars don't match the music</>, <>Type the song's tempo in <Ui>BPM</Ui>. The first file you add sets it, but a tempo measured at half or double speed needs correcting.</>],
+            [<>Audio Pro: a clip won't go exactly where I drop it</>, <>Snapping moves it to the grid, the playhead or a nearby clip edge. Hold <K>Alt</K> while dragging, or turn off the magnet. See <Go to="audio-pro-multitrack">placing a clip exactly</Go>.</>],
           ]}
         />
         <p>Your files never leave your device, so there is nothing to reset online. Reopening the file from Recent is always safe.</p>

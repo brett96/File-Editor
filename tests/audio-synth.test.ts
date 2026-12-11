@@ -246,6 +246,23 @@ describe('sound library', () => {
     expect(rms(data.channels[0], 3 * sr, 4 * sr)).toBeGreaterThan(rms(data.channels[0], 0, sr) * 4);
   });
 
+  it('wind strength changes the sound itself, not only its (levelled) volume', () => {
+    const sr = 16000;
+    const wind = (strength: number) => renderSound(soundById('wind')!, { bpm: 120, tonic: 0, mode: 'minor', values: { bars: '4', strength } }, sr).channels[0];
+    const calm = wind(0);
+    const gale = wind(1);
+    const zc = (c: Float32Array) => c.reduce((n, v, i) => n + (i && (v >= 0) !== (c[i - 1] >= 0) ? 1 : 0), 0) / c.length;
+    // brighter: more zero crossings
+    expect(zc(gale)).toBeGreaterThan(zc(calm) * 1.15);
+    // gustier: quarter-second loudness swings further between lulls and gusts
+    const swing = (c: Float32Array) => {
+      const w = sr / 4;
+      const levels = Array.from({ length: Math.floor(c.length / w) }, (_, k) => rms(c, k * w, (k + 1) * w));
+      return Math.max(...levels) / Math.max(1e-9, Math.min(...levels));
+    };
+    expect(swing(gale)).toBeGreaterThan(swing(calm));
+  });
+
   it('the wub loops without a click at the seam', () => {
     const sr = 22050;
     const c = renderSound(soundById('wub')!, { bpm: 140, tonic: 5, mode: 'minor', values: {} }, sr).channels[0];

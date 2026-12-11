@@ -22,9 +22,19 @@ interface SliderProps {
   className?: string;
   /** logarithmic mapping (frequencies) */
   log?: boolean;
+  /** what it does and how it changes the sound, for the tooltip (a beginner's explanation) */
+  help?: string;
 }
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+const shown = (p: SliderProps, v: number) => (p.format ? p.format(v) : String(v));
+
+/** The tooltip: name and value, what it does, then how to work it. */
+function tip(p: SliderProps, how: string): string {
+  const reset = p.reset !== undefined ? ` Double-click resets it (to ${shown(p, p.reset)}).` : '';
+  return `${p.label}: ${shown(p, p.value)}${p.help ? `\n${p.help}` : ''}\n${how}${reset}`;
+}
 
 function toNorm(v: number, { min, max, log }: Pick<SliderProps, 'min' | 'max' | 'log'>) {
   if (log && min > 0) return Math.log(v / min) / Math.log(max / min);
@@ -118,7 +128,7 @@ export function Knob(p: SliderProps & { size?: number; color?: string; children?
         aria-valuenow={Number(p.value.toFixed(3))}
         aria-valuetext={p.format ? p.format(p.value) : undefined}
         aria-disabled={p.disabled}
-        title={`${p.label}: ${p.format ? p.format(p.value) : p.value} — drag up or down (Shift: fine), double-click to reset`}
+        title={tip(p, 'Drag up or down to turn it (hold Shift for fine moves), or use the mouse wheel or the arrow keys.')}
         className="ap-knob-dial"
         style={{ width: size, height: size }}
         onKeyDown={(e) => {
@@ -163,7 +173,7 @@ export function Fader(p: SliderProps & { length?: number; horizontal?: boolean; 
       aria-valuemax={p.max}
       aria-valuenow={Number(p.value.toFixed(3))}
       aria-valuetext={p.format ? p.format(p.value) : undefined}
-      title={`${p.label}: ${p.format ? p.format(p.value) : p.value}`}
+      title={tip(p, p.horizontal ? 'Drag it left or right (hold Shift for fine moves), click the track to jump there, or use the arrow keys.' : 'Drag it up or down (hold Shift for fine moves), click the track to jump there, or use the arrow keys.')}
       className={`ap-fader${p.horizontal ? ' is-horizontal' : ''}${p.className ? ` ${p.className}` : ''}`}
       style={style}
       onKeyDown={(e) => {

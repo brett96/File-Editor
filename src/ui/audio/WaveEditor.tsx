@@ -93,6 +93,98 @@ const GENERATORS: { id: ToneShape | 'silence'; label: string }[] = [
   { id: 'silence', label: 'Silence' },
 ];
 
+/** Tooltips of the effect list, for beginners (the short descriptions in effects.ts show in the panel). */
+const EFFECT_TIPS: Partial<Record<EffectId, string>> = {
+  amplify: 'Amplify: makes it louder or quieter by a fixed amount, in decibels (dB). Turned up too far, the peaks clip (distort)',
+  normalize: 'Normalize: makes the loudest peak, or the average loudness (LUFS, the measure streaming services use), reach the level you pick. The easy way to make a quiet recording louder',
+  'fade-in': 'Fade in: the selection rises smoothly from silence to full level. Select the first second or two, then apply it',
+  'fade-out': 'Fade out: the selection sinks smoothly from full level to silence. Select the last few seconds, then apply it',
+  eq: 'Parametric EQ: turns chosen ranges of pitch (bass, middle, treble) up or down, to fix a muddy, boomy or harsh sound. A curve shows what it does',
+  filter: 'Filter: keeps or removes part of the frequency range: Low-pass muffles, High-pass thins out the bass, Band-pass sounds like a telephone, Notch cuts one narrow band such as a hum',
+  compressor: 'Compressor: evens out the level by turning down whatever is louder than the threshold, so the quiet and loud parts sit closer together',
+  limiter: 'Limiter: raises the level while holding every peak under the ceiling you set, so nothing clips. Usually the last step before export',
+  gate: 'Noise gate: silences the quiet gaps between phrases (breaths, room noise, headphone bleed) and leaves the louder parts alone',
+  'noise-reduction': 'Noise reduction: removes steady background noise such as hiss, hum or air conditioning. First select a moment of noise alone and press Capture noise print',
+  reverb: 'Reverb: places the sound in a room, from a small booth to a cathedral. The reverb stops at the end of the selection, so include some silence after the sound',
+  delay: 'Delay / echo: adds repeats of the sound, which can bounce between the speakers. The echoes stop at the end of the selection, so include some silence after the sound',
+  chorus: 'Chorus: thickens the sound with slightly detuned, delayed copies, like several singers or instruments playing together',
+  flanger: 'Flanger: the sweeping jet-plane sound of two copies drifting against each other',
+  tremolo: 'Tremolo: makes the volume pulse up and down in a steady rhythm',
+  distortion: 'Saturation: adds warmth and grit, from gentle tape-style colour to hard distortion',
+  stereo: 'Stereo width & pan: narrows the sound towards mono, widens it, or moves it left or right. Stereo files only',
+  pitch: 'Pitch shift: makes it higher or lower (a different key) without changing its speed or length',
+  tempo: 'Change tempo: makes it faster or slower without changing the pitch, so its length changes. Set a percentage, or a target BPM once the tempo is known (Analysis tab)',
+  speed: 'Change speed (varispeed): like a turntable or tape running faster or slower: faster is also higher, slower is lower, and the length changes',
+};
+
+/** Tooltips of each effect setting (`effect.param`), for beginners. */
+const PARAM_TIPS: Record<string, string> = {
+  'amplify.gain': 'Gain: how much louder (+) or quieter (−) to make it, in dB. +6 dB doubles the level, −6 dB halves it',
+  'normalize.mode': 'Measure: Peak brings the single loudest moment to the target; Loudness (LUFS) brings the average loudness to it, as streaming services measure it. Loudness can push peaks over 0 dB, so follow it with the Limiter',
+  'normalize.target': 'Target: the level to reach. For Peak, in dBFS (−1 leaves a little room below the maximum); for Loudness, in LUFS (−14 for Spotify and YouTube, −16 for podcasts)',
+  'normalize.independent': 'Channels (Peak only): Linked changes every channel by the same amount and keeps the stereo balance; Each on its own brings each channel to the target separately, which can shift the balance',
+  'fade-in.curve': 'Curve: the shape of the fade. Equal power sounds smooth and natural; Linear is a straight ramp; S-curve starts and ends gently; Fast start rises quickly, then levels off; Slow start stays quiet longer, then rises',
+  'fade-out.curve': 'Curve: the shape of the fade. Equal power sounds smooth and natural; Linear is a straight ramp; S-curve starts and ends gently; Slow start (log) holds the level, then drops quickly at the end; Fast start (exp) drops quickly, then tails away',
+  'eq.hpf': 'High-pass: removes everything below this frequency, such as rumble, traffic and microphone thumps. 0 turns it off; 80–100 Hz suits most voices',
+  'eq.lowFreq': 'Low shelf: the frequency below which Low gain turns the bass up or down',
+  'eq.lowGain': 'Low gain: turns everything below the Low shelf frequency up (+, fuller, boomier) or down (−, lighter, less muddy). 0 is off',
+  'eq.mid1Freq': 'Bell 1: the centre of the first adjustable band; Bell 1 gain turns the frequencies around it up or down. Muddiness and boxiness are usually around 200–500 Hz',
+  'eq.mid1Gain': 'Bell 1 gain: turns the frequencies around Bell 1 up (+) or down (−). 0 is off',
+  'eq.mid1Q': 'Bell 1 Q: the width of the band. Low values change a wide range gently; high values a narrow slice, for example to remove one ringing note',
+  'eq.mid2Freq': 'Bell 2: the centre of the second adjustable band; Bell 2 gain turns the frequencies around it up or down. Presence, clarity and harshness are usually around 2–5 kHz',
+  'eq.mid2Gain': 'Bell 2 gain: turns the frequencies around Bell 2 up (+) or down (−). 0 is off',
+  'eq.mid2Q': 'Bell 2 Q: the width of the band. Low values change a wide range gently; high values a narrow slice, for example to remove one whistle',
+  'eq.highFreq': 'High shelf: the frequency above which High gain turns the treble up or down',
+  'eq.highGain': 'High gain: turns everything above the High shelf frequency up (+, brighter, more air) or down (−, darker, less hiss). 0 is off',
+  'eq.lpf': 'Low-pass: removes everything above this frequency, making the sound darker and taking away hiss. 0 turns it off',
+  'filter.type': 'Type: Low-pass keeps the lows (muffled); High-pass keeps the highs (thin); Band-pass keeps a band around the frequency (telephone sound); Notch removes a narrow band (a hum or whistle)',
+  'filter.freq': 'Frequency: where the filter acts: the cut-off point for Low-pass and High-pass, the centre for Band-pass and Notch',
+  'filter.q': 'Resonance (Q): for Low-pass and High-pass, higher values add a ringing peak at the cut-off; for Band-pass and Notch, higher values make the band narrower',
+  'compressor.threshold': 'Threshold: the level above which the compressor starts turning the sound down. Lower it to compress more of the sound',
+  'compressor.ratio': 'Ratio: how strongly sound above the threshold is turned down. At 4 : 1, going 4 dB over the threshold comes out only 1 dB over; 1 : 1 does nothing',
+  'compressor.knee': 'Knee: how gradually compression begins around the threshold. 0 dB starts abruptly; higher values start gently and sound smoother',
+  'compressor.attack': 'Attack: how fast it reacts when the sound goes over the threshold. Fast tames sudden peaks; slower lets the start of each note or drum hit through, for more punch',
+  'compressor.release': 'Release: how fast it lets go once the sound falls back under the threshold. Very short can sound pumping; long keeps the sound held down',
+  'compressor.makeup': 'Make-up gain: turns the whole result up afterwards, to win back the loudness that compression took away',
+  'limiter.input': 'Input gain: how much to turn the sound up before limiting. More is louder, but too much squashes it flat',
+  'limiter.ceiling': 'Ceiling: the highest level any peak may reach. −1 dB is the usual choice for streaming',
+  'limiter.release': 'Release: how fast the limiter recovers after a peak. Short is louder but can distort; long is smoother',
+  'gate.threshold': 'Threshold: sound quieter than this is silenced. Set it above the background noise but below the quietest words or notes',
+  'gate.attack': 'Attack: how fast the gate opens when the sound rises above the threshold. Too slow cuts off the start of words',
+  'gate.hold': 'Hold: how long the gate stays open after the sound drops below the threshold, so word endings are not chopped off',
+  'gate.release': 'Release: how slowly the sound fades to silence once the gate closes',
+  'noise-reduction.strength': 'Reduction: how much of the captured noise to remove. Higher removes more but can leave a watery, hollow sound; listen with Preview',
+  'reverb.size': 'Decay: how long the reverb rings on, in seconds. Under 1 s is a small room, around 2 s a hall, 5 s or more a cathedral',
+  'reverb.predelay': 'Pre-delay: a short gap before the reverb starts, which keeps the original sound clear in front of the room',
+  'reverb.damping': 'Damping (high cut): how quickly the treble of the reverb dies away. Lower values give a darker, warmer room; higher a brighter one',
+  'reverb.mix': 'Wet: how much reverb you hear. 0 % is the original only, 100 % the reverb only',
+  'delay.time': 'Time: the gap between the sound and each echo, in milliseconds (1000 ms is one second)',
+  'delay.feedback': 'Feedback: how much of each echo is fed back to make the next one. 0 % gives a single echo; higher values give more repeats that die away slowly',
+  'delay.mix': 'Wet: how loud the echoes are. 0 % is the original only, 100 % the echoes only',
+  'delay.tone': 'Repeats high cut: takes treble off the echoes, so each repeat sounds a little darker than the one before',
+  'delay.pingpong': 'Stereo: Straight keeps the echoes where the sound is; Ping-pong bounces them between the left and right speakers (stereo files only)',
+  'chorus.rate': 'Rate: how fast the copies drift in pitch, in wobbles per second',
+  'chorus.depth': 'Depth: how far the copies drift. More depth gives a stronger, more detuned wobble',
+  'chorus.delay': 'Delay: how far behind the original the copies play. Longer sounds more like a second performer',
+  'chorus.mix': 'Wet: how much of the chorus copies you hear. 0 % is the original only, 100 % the copies only',
+  'flanger.rate': 'Rate: how fast the sweep moves up and down, in sweeps per second',
+  'flanger.depth': 'Depth: how wide the sweep is',
+  'flanger.delay': 'Delay: the basic gap between the two copies, which sets the colour of the sweep',
+  'flanger.feedback': 'Feedback: feeds the effect back into itself for a sharper, more metallic, ringing sweep',
+  'flanger.mix': 'Wet: how much of the moving copy is mixed with the original. Around 50 % gives the deepest sweep',
+  'tremolo.rate': 'Rate: how many times a second the volume pulses',
+  'tremolo.depth': 'Depth: how far the volume dips on each pulse. 100 % dips to silence, 0 % does nothing',
+  'distortion.drive': 'Drive: how hard the sound is pushed into saturation. Low values add warmth; high values give heavy distortion',
+  'distortion.tone': 'Tone (high cut): softens the harsh top end that the distortion adds. Lower values sound darker',
+  'distortion.mix': 'Wet: how much of the saturated sound is mixed with the original. Below 100 % adds grit while keeping the original clear',
+  'stereo.width': 'Width: 0 % is mono (both speakers the same), 100 % leaves it as it is, above 100 % spreads it wider',
+  'stereo.pan': 'Pan: moves the sound towards the left (−100) or right (+100) speaker. 0 is the centre',
+  'pitch.semitones': 'Semitones: how many half steps (piano keys) to move the pitch up (+) or down (−). 12 is a whole octave',
+  'pitch.cents': 'Cents: fine tuning in hundredths of a semitone, for example to correct a slightly out-of-tune recording',
+  'tempo.percent': 'Tempo: the new speed as a percentage of the original, with the pitch unchanged. 200 % is twice as fast (half as long), 50 % half as fast (twice as long)',
+  'speed.percent': 'Speed: the new playback speed. Above 100 % is faster and higher, below is slower and lower; 200 % is twice as fast and an octave up',
+};
+
 /** Inferno-like colour map for the spectrogram (dark → purple → orange → yellow). */
 const SPECTRO_LUT: Uint8ClampedArray = (() => {
   const stops: [number, number, number, number][] = [
@@ -622,13 +714,14 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
   };
 
   /** Replaces [s, e) of the active file with `ins` as one undo step. */
-  const commit = (label: string, s: number, e: number, ins: AudioData, nextSel?: [number, number] | null) => {
+  /** `markers`: the markers after this edit, when the edit decides them itself (Trim); otherwise they follow the splice */
+  const commit = (label: string, s: number, e: number, ins: AudioData, nextSel?: [number, number] | null, markers?: Marker[]) => {
     if (!file) return;
     stop();
     const sp: MarkedSplice = makeSplice(label, file.data, s, e, ins);
     sp.markersBefore = file.markers;
     const whole = sp.start === 0 && frames(sp.removed) === n && (ins.sampleRate !== file.data.sampleRate || ins.channels.length !== file.data.channels.length);
-    file.markers = whole ? file.markers : shiftMarkers(file.markers, s, e, frames(ins));
+    file.markers = markers ?? (whole ? file.markers : shiftMarkers(file.markers, s, e, frames(ins)));
     sp.markersAfter = file.markers;
     store.setData(file, file.history.apply(file.data, sp));
     if (nextSel !== undefined) setSel(nextSel);
@@ -709,8 +802,9 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
     if (!file || !sel || sel[1] <= sel[0]) return;
     const [s, e] = snap(sel[0], sel[1]);
     // two splices would be two undo steps: one replacement of the whole file instead
-    commit('Trim to selection', 0, n, slice(file.data, s, e), null);
-    file.markers = file.markers.filter((m) => m.frame >= s && m.frame <= e).map((m) => ({ ...m, frame: m.frame - s }));
+    // the markers inside the kept part move with it (and Undo / Redo restore exactly these lists)
+    const kept = file.markers.filter((m) => m.frame >= s && m.frame <= e).map((m) => ({ ...m, frame: m.frame - s }));
+    commit('Trim to selection', 0, n, slice(file.data, s, e), null, kept);
     setCursor(0);
     setView({ start: 0, spp: Math.max(MIN_SPP, (e - s) / size.w) });
   };
@@ -837,7 +931,10 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
     else if (k === 'home') {
       setCursor(0);
       setView((v) => clampView({ ...v, start: 0 }));
-    } else if (k === 'end') setCursor(n);
+    } else if (k === 'end') {
+      setCursor(n);
+      setView((v) => clampView({ ...v, start: n }));
+    }
     else if ((k === '=' || k === '+') && !mod) zoom(0.5);
     else if (k === '-' && !mod) zoom(2);
     else if (k === 'escape') setSel(null);
@@ -941,17 +1038,17 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
     <div className="ap-edit" onKeyDown={onKey}>
       <div className="ap-toolbar" role="toolbar" aria-label="Waveform editing">
         <div className="ap-group">
-          <button type="button" className={cx('ap-btn', 'ap-play', playing && !previewing && 'is-on')} onClick={play} title="Play / pause (Space). Plays the selection when there is one">
+          <button type="button" className={cx('ap-btn', 'ap-play', playing && !previewing && 'is-on')} onClick={play} aria-label={playing && !previewing ? 'Pause' : 'Play'} title="Play / pause (Space): plays from the cursor to the end, or just the selection when there is one. Pausing moves the cursor to where playback stopped">
             {playing && !previewing ? <Pause size={16} /> : <Play size={16} />}
           </button>
-          <button type="button" className="ap-btn" onClick={stop} title="Stop">
+          <button type="button" className="ap-btn" onClick={stop} aria-label="Stop" title="Stop: ends playback and leaves the cursor where it was (Pause, on the Play button, moves it to where playback stopped)">
             <Square size={14} />
           </button>
-          <button type="button" className={cx('ap-btn', loop && 'is-on')} aria-pressed={loop} onClick={() => setLoop((v) => !v)} title="Loop the selection while playing">
+          <button type="button" className={cx('ap-btn', loop && 'is-on')} aria-pressed={loop} onClick={() => setLoop((v) => !v)} aria-label="Loop" title="Loop: when on, playing a selection repeats it until you stop. Switch it on before pressing Play; it does nothing without a selection">
             <Repeat size={15} />
           </button>
         </div>
-        <div className="ap-clock" title="Cursor / selection">
+        <div className="ap-clock" title="Cursor time (the yellow line), in minutes:seconds.milliseconds. With a selection, the line below shows its start – end · length">
           <span>{formatClock(cursor / sr)}</span>
           {selLen > 0 && (
             <small>
@@ -960,63 +1057,69 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
           )}
         </div>
         <div className="ap-group">
-          <button type="button" className="ap-btn" disabled={!file.history.canUndo} onClick={undo} title={file.history.undoLabel ? `Undo ${file.history.undoLabel} (Ctrl+Z)` : 'Undo'}>
+          <button type="button" className="ap-btn" disabled={!file.history.canUndo} onClick={undo} aria-label="Undo" title={file.history.undoLabel ? `Undo ${file.history.undoLabel} (Ctrl+Z): takes back your last edit; press again to go further back` : 'Undo (Ctrl+Z): takes back your last edit. Nothing to undo yet'}>
             <Undo2 size={15} />
           </button>
-          <button type="button" className="ap-btn" disabled={!file.history.canRedo} onClick={redo} title={file.history.redoLabel ? `Redo ${file.history.redoLabel} (Ctrl+Y)` : 'Redo'}>
+          <button type="button" className="ap-btn" disabled={!file.history.canRedo} onClick={redo} aria-label="Redo" title={file.history.redoLabel ? `Redo ${file.history.redoLabel} (Ctrl+Y or Ctrl+Shift+Z): puts back the edit you just undid` : 'Redo (Ctrl+Y or Ctrl+Shift+Z): puts back an edit you undid. Nothing to redo'}>
             <Redo2 size={15} />
           </button>
         </div>
         <div className="ap-group">
-          <button type="button" className="ap-btn" disabled={!selLen} onClick={cut} title="Cut (Ctrl+X)">
+          <button type="button" className="ap-btn" disabled={!selLen} onClick={cut} aria-label="Cut" title={`Cut (Ctrl+X): removes the selection and keeps it on the clipboard to paste elsewhere; the audio after it moves up to close the gap${selLen ? '' : '. Nothing is selected: drag across the waveform first'}`}>
             <Scissors size={15} />
           </button>
-          <button type="button" className="ap-btn" disabled={!selLen} onClick={copy} title="Copy (Ctrl+C)">
+          <button type="button" className="ap-btn" disabled={!selLen} onClick={copy} aria-label="Copy" title={`Copy (Ctrl+C): copies the selection to the clipboard without changing the file. You can paste it into any file in the session${selLen ? '' : '. Nothing is selected: drag across the waveform first'}`}>
             <Copy size={15} />
           </button>
-          <button type="button" className="ap-btn" onClick={paste} title="Paste: insert at the cursor, or replace the selection (Ctrl+V)">
+          <button type="button" className="ap-btn" onClick={paste} aria-label="Paste" title="Paste (Ctrl+V): inserts the clipboard at the cursor, pushing the rest later, or replaces the selection with it. The pasted part is then selected">
             <Clipboard size={15} />
           </button>
-          <button type="button" className="ap-btn ap-text" onClick={pasteMix} title="Mix paste: lay the clipboard over the audio at the cursor (Ctrl+Shift+V)">
+          <button type="button" className="ap-btn ap-text" onClick={pasteMix} title="Mix paste (Ctrl+Shift+V): mixes the clipboard into the audio from the cursor (or the start of the selection), so you hear both at once. Nothing moves; the file keeps its length">
             Mix
           </button>
-          <button type="button" className="ap-btn" disabled={!selLen} onClick={del} title="Delete the selection (Del)">
+          <button type="button" className="ap-btn" disabled={!selLen} onClick={del} aria-label="Delete selection" title={`Delete (Del or Backspace): removes the selection; the audio after it moves up to close the gap. Nothing goes to the clipboard${selLen ? '' : '. Nothing is selected: drag across the waveform first'}`}>
             <Trash2 size={15} />
           </button>
-          <button type="button" className="ap-btn" disabled={!selLen} onClick={trim} title="Trim to selection: keep only the selection (Ctrl+T)">
+          <button type="button" className="ap-btn" disabled={!selLen} onClick={trim} aria-label="Trim to selection" title={`Trim to selection (Ctrl+T): keeps only the selection and removes everything before and after it${selLen ? '' : '. Nothing is selected: drag across the waveform first'}`}>
             <Crop size={15} />
           </button>
-          <button type="button" className="ap-btn" onClick={() => rangeOp('Silence', silence)} title="Silence the selection (or the whole file)">
+          <button type="button" className="ap-btn" onClick={() => rangeOp('Silence', silence)} aria-label="Silence" title="Silence: replaces the selection with silence, keeping its length (the whole file when nothing is selected)">
             <VolumeX size={15} />
           </button>
         </div>
         <details className="ap-menu">
-          <summary className="ap-btn ap-text">
+          <summary className="ap-btn ap-text" title="Process: more one-click edits: reverse, invert polarity, remove DC offset, mono or stereo conversion, swap channels and resampling">
             Process <ChevronDown size={13} />
           </summary>
           <div className="ap-menu-list" onClick={(e) => (e.currentTarget.parentElement as HTMLDetailsElement).removeAttribute('open')}>
-            <button type="button" onClick={() => rangeOp('Reverse', reverse)}>
+            <button type="button" onClick={() => rangeOp('Reverse', reverse)} title="Reverse: makes the selection (or the whole file) play backwards">
               <FlipHorizontal2 size={14} /> Reverse
             </button>
-            <button type="button" onClick={() => rangeOp('Invert polarity', invert)}>
+            <button type="button" onClick={() => rangeOp('Invert polarity', invert)} title="Invert polarity: flips the wave upside down (selection or whole file). It sounds the same on its own; it matters when it is mixed with another recording of the same sound">
               <ArrowLeftRight size={14} /> Invert polarity
             </button>
-            <button type="button" onClick={() => rangeOp('Remove DC offset', removeDc)}>
+            <button type="button" onClick={() => rangeOp('Remove DC offset', removeDc)} title="Remove DC offset: re-centres a wave that sits above or below the centre line, a recorder fault that can cause clicks at edits (selection or whole file)">
               <Activity size={14} /> Remove DC offset
             </button>
             <hr />
-            <button type="button" disabled={chCount === 1} onClick={() => wholeOp('Convert to mono', toMono)}>
+            <button type="button" disabled={chCount === 1} onClick={() => wholeOp('Convert to mono', toMono)} title={chCount === 1 ? 'Convert to mono: the file is already mono' : 'Convert to mono: mixes the channels into one (whole file); both speakers then play the same sound'}>
               Convert to mono
             </button>
-            <button type="button" disabled={chCount === 2} onClick={() => wholeOp('Convert to stereo', toStereo)}>
+            <button type="button" disabled={chCount === 2} onClick={() => wholeOp('Convert to stereo', toStereo)} title={chCount === 2 ? 'Convert to stereo: the file is already stereo' : chCount === 1 ? 'Convert to stereo: copies the single channel to the left and right (whole file); it still sounds centred' : 'Convert to stereo: keeps the first two channels and drops the rest (whole file)'}>
               Convert to stereo
             </button>
-            <button type="button" disabled={chCount < 2} onClick={() => wholeOp('Swap channels', swapChannels)}>
+            <button type="button" disabled={chCount < 2} onClick={() => wholeOp('Swap channels', swapChannels)} title={chCount < 2 ? 'Swap left and right: needs a stereo file' : 'Swap left and right: exchanges the left and right channels (whole file)'}>
               Swap left and right
             </button>
             <hr />
             {[44100, 48000, 88200, 96000].map((r) => (
-              <button key={r} type="button" disabled={r === sr} onClick={() => void run('Resampling…', () => wholeOp(`Resample to ${r / 1000} kHz`, (a) => resample(a, r)))}>
+              <button
+                key={r}
+                type="button"
+                disabled={r === sr}
+                onClick={() => void run('Resampling…', () => wholeOp(`Resample to ${r / 1000} kHz`, (a) => resample(a, r)))}
+                title={r === sr ? `Resample to ${r / 1000} kHz: the file is already at this sample rate` : `Resample to ${r / 1000} kHz: converts the whole file to ${r} samples per second${r === 44100 ? ' (the CD standard)' : r === 48000 ? ' (the video standard)' : ''}; the pitch and length stay the same`}
+              >
                 Resample to {r / 1000} kHz
               </button>
             ))}
@@ -1024,24 +1127,24 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
         </details>
         <span className="ap-spacer" />
         <div className="ap-group">
-          <button type="button" className={cx('ap-btn', snapZero && 'is-on')} aria-pressed={snapZero} onClick={() => setSnapZero((v) => !v)} title="Snap cuts to zero crossings (no clicks at edit points)">
+          <button type="button" className={cx('ap-btn', snapZero && 'is-on')} aria-pressed={snapZero} onClick={() => setSnapZero((v) => !v)} aria-label="Snap to zero crossings" title="Snap to zero crossings: when on, Cut, Delete, Trim and Paste over a selection nudge its edges to the nearest point where the wave crosses the centre line, so the edit does not click">
             <Magnet size={15} />
           </button>
-          <button type="button" className={cx('ap-btn', spectro && 'is-on')} aria-pressed={spectro} onClick={() => setSpectro((v) => !v)} title="Spectral view: frequency over time (find hum, clicks, sibilance)">
+          <button type="button" className={cx('ap-btn', spectro && 'is-on')} aria-pressed={spectro} onClick={() => setSpectro((v) => !v)} aria-label="Spectral view" title="Spectral view: shows frequency over time instead of the waveform: low pitches at the bottom, high at the top, brighter is louder. Good for spotting hum, clicks and sibilance (harsh s sounds)">
             <AudioWaveform size={15} />
           </button>
-          <button type="button" className="ap-btn" onClick={addMarker} title="Add a marker at the cursor or playhead (M)">
+          <button type="button" className="ap-btn" onClick={addMarker} aria-label="Add marker" title="Add marker (M): puts a marker at the cursor, or at the playhead while playing. Markers show as flags on the ruler and are listed in the Markers tab">
             <Bookmark size={15} />
           </button>
         </div>
         <div className="ap-group">
-          <button type="button" className="ap-btn" onClick={() => zoom(0.5)} title="Zoom in (+, or Ctrl+wheel)">
+          <button type="button" className="ap-btn" onClick={() => zoom(0.5)} aria-label="Zoom in" title="Zoom in (+, or Ctrl+wheel on the waveform): shows less time across the screen in more detail, down to single samples">
             <ZoomIn size={15} />
           </button>
-          <button type="button" className="ap-btn" onClick={() => zoom(2)} title="Zoom out (−)">
+          <button type="button" className="ap-btn" onClick={() => zoom(2)} aria-label="Zoom out" title="Zoom out (−, or Ctrl+wheel on the waveform): shows more time across the screen, up to the whole file">
             <ZoomOut size={15} />
           </button>
-          <button type="button" className="ap-btn" onClick={zoomSel} title="Zoom to the selection, or the whole file">
+          <button type="button" className="ap-btn" onClick={zoomSel} aria-label="Zoom to selection" title="Zoom to selection: fills the view with the selection, or shows the whole file when nothing is selected">
             <Maximize2 size={15} />
           </button>
         </div>
@@ -1049,13 +1152,14 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
 
       <div className="ap-edit-body">
         <div className="ap-wave-col">
-          <canvas ref={overviewRef} className="ap-overview" style={{ height: 34 }} onPointerDown={onOverview} onPointerMove={onOverview} aria-label="Whole file overview: click to move the view" />
+          <canvas ref={overviewRef} className="ap-overview" style={{ height: 34 }} onPointerDown={onOverview} onPointerMove={onOverview} aria-label="Whole file overview: click to move the view" title="Overview of the whole file: the bright box is the part shown in the waveform below. Click or drag here to move the view" />
           <div className="ap-wave" ref={wrapRef} tabIndex={0} aria-label={`Waveform of ${file.name}`}>
             <canvas ref={baseRef} className="ap-wave-base" style={{ width: size.w, height: size.h }} />
             <canvas
               ref={overRef}
               className="ap-wave-over"
               style={{ width: size.w, height: size.h }}
+              title={'Waveform: click to set the cursor (while playing, playback jumps there), drag to select, Shift+click to extend the selection, double-click or Ctrl+A to select everything, Esc to deselect.\nMouse wheel: scroll through time. Ctrl+wheel: zoom in and out.\nRed marks peaks that reach the maximum level (clipping), which sounds distorted.'}
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
@@ -1069,14 +1173,14 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
             )}
           </div>
           <div className="ap-meterbar">
-            <div className="ap-meter-pair">
+            <div className="ap-meter-pair" title="Playback level of the left (L) and right (R) channels. The thin line holds the latest peak; red means the maximum (0 dB), where the sound can distort">
               <span>L</span>
               <Meter horizontal handle={(h) => (meters.current.l = h)} label="Left level" />
               <span>R</span>
               <Meter horizontal handle={(h) => (meters.current.r = h)} label="Right level" />
             </div>
-            <canvas ref={specCanvas} className="ap-spectrum" aria-label="Spectrum analyzer" />
-            <span className="ap-fileinfo">
+            <canvas ref={specCanvas} className="ap-spectrum" aria-label="Spectrum analyzer" title="Spectrum: while playing, shows how loud each range of pitches is, bass on the left and treble on the right" />
+            <span className="ap-fileinfo" title="This file: sample rate (samples per second), channels, the 32-bit float format it is edited in (edits lose no quality), and its length">
               {sr / 1000} kHz · {chCount === 1 ? 'mono' : chCount === 2 ? 'stereo' : `${chCount} ch`} · 32-bit float · {formatClock(n / sr, 2)}
             </span>
           </div>
@@ -1085,7 +1189,21 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
         <aside className="ap-side">
           <div className="ap-tabs" role="tablist">
             {(['effects', 'analysis', 'markers'] as const).map((t) => (
-              <button key={t} type="button" role="tab" aria-selected={panel === t} className={cx(panel === t && 'is-active')} onClick={() => setPanel(t)}>
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={panel === t}
+                className={cx(panel === t && 'is-active')}
+                onClick={() => setPanel(t)}
+                title={
+                  t === 'effects'
+                    ? 'Effects: change the sound of the selection or the whole file (level, EQ, dynamics, noise removal, reverb, pitch, tempo), or generate a tone or silence'
+                    : t === 'analysis'
+                      ? 'Analysis: measure loudness, peaks and clipping, and detect the tempo and key'
+                      : 'Markers: named points in the file. Jump to one, rename it or remove it'
+                }
+              >
                 {t === 'effects' ? 'Effects' : t === 'analysis' ? 'Analysis' : `Markers (${file.markers.length})`}
               </button>
             ))}
@@ -1098,7 +1216,7 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
                 <section key={g}>
                   <h4>{g}</h4>
                   {EFFECTS.filter((e) => e.group === g).map((e) => (
-                    <button key={e.id} type="button" className="ap-fx-item" onClick={() => setEffect({ id: e.id, params: defaultParams(e.id) })} title={e.description}>
+                    <button key={e.id} type="button" className="ap-fx-item" onClick={() => setEffect({ id: e.id, params: defaultParams(e.id) })} title={EFFECT_TIPS[e.id] ?? e.description}>
                       {e.label}
                     </button>
                   ))}
@@ -1106,7 +1224,7 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
               ))}
               <section>
                 <h4>Generate</h4>
-                <button type="button" className="ap-fx-item" onClick={() => setGen({ shape: 'sine', freq: 440, seconds: 1, db: -12 })}>
+                <button type="button" className="ap-fx-item" onClick={() => setGen({ shape: 'sine', freq: 440, seconds: 1, db: -12 })} title="Generate: makes a test tone, noise or a stretch of silence and inserts it at the cursor, or in place of the selection">
                   Tone, noise or silence…
                 </button>
               </section>
@@ -1115,7 +1233,7 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
 
           {panel === 'effects' && effect && def && (
             <div className="ap-fx-edit">
-              <button type="button" className="ap-back" onClick={() => {
+              <button type="button" className="ap-back" title="Back to the list of effects without applying this one (stops the preview)" onClick={() => {
                 if (previewing) stop();
                 setEffect(null);
               }}>
@@ -1125,20 +1243,21 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
               <p className="ap-hint">{def.description}</p>
               {eqCurve && (
                 <svg className="ap-eq-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="EQ frequency response">
+                  <title>EQ curve: how much each frequency is turned up (above the line) or down (below it), from 20 Hz on the left to 20 kHz on the right</title>
                   <line x1="0" y1="50" x2="100" y2="50" />
                   <polyline points={eqCurve} />
                 </svg>
               )}
               {def.needsNoiseProfile && (
                 <div className="ap-noise">
-                  <button type="button" className="ap-btn ap-text" onClick={captureNoise}>
+                  <button type="button" className="ap-btn ap-text" onClick={captureNoise} title="Capture noise print: select at least a tenth of a second of background noise alone (a pause), then press this, so Noise reduction knows what to remove">
                     Capture noise print
                   </button>
-                  <span>{profile ? 'Noise print captured' : 'No noise print yet'}</span>
+                  <span title={profile ? 'A noise print is stored: Noise reduction removes that kind of noise' : 'No noise print yet: select a moment of noise alone and press Capture noise print'}>{profile ? 'Noise print captured' : 'No noise print yet'}</span>
                 </div>
               )}
               {def.params.map((p) => (
-                <label key={p.key} className="ap-param">
+                <label key={p.key} className="ap-param" title={PARAM_TIPS[`${def.id}.${p.key}`] ?? p.label}>
                   <span>{p.label}</span>
                   {p.options ? (
                     <select value={effect.params[p.key]} onChange={(e) => setEffect({ ...effect, params: { ...effect.params, [p.key]: Number(e.target.value) } })}>
@@ -1176,7 +1295,7 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
                 </label>
               ))}
               {effect.id === 'tempo' && file.tempo && (
-                <label className="ap-param">
+                <label className="ap-param" title="Target BPM: type the tempo you want, in beats per minute; the Tempo percentage above is worked out from the detected tempo">
                   <span>Target BPM (now {file.tempo.bpm})</span>
                   <input
                     type="number"
@@ -1191,13 +1310,18 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
                 </label>
               )}
               <div className="ap-fx-actions">
-                <button type="button" className={cx('ap-btn', 'ap-text', previewing && 'is-on')} onClick={() => (previewing ? stop() : void renderPreview(effect.id, effect.params))}>
+                <button
+                  type="button"
+                  className={cx('ap-btn', 'ap-text', previewing && 'is-on')}
+                  onClick={() => (previewing ? stop() : void renderPreview(effect.id, effect.params))}
+                  title={previewing ? 'Stop preview: stops playing the preview; nothing has been changed' : 'Preview: plays up to 12 seconds of the selection (or of the file) with the effect, over and over. Change the settings while it plays to hear the difference; nothing changes until you press Apply'}
+                >
                   {previewing ? <Square size={13} /> : <Play size={13} />} {previewing ? 'Stop preview' : 'Preview'}
                 </button>
-                <button type="button" className="ap-btn ap-text" onClick={() => setEffect({ ...effect, params: defaultParams(effect.id) })}>
+                <button type="button" className="ap-btn ap-text" onClick={() => setEffect({ ...effect, params: defaultParams(effect.id) })} title="Reset: puts all of this effect's settings back to their defaults">
                   Reset
                 </button>
-                <button type="button" className="ap-btn ap-primary" disabled={!!busy} onClick={applyEffect}>
+                <button type="button" className="ap-btn ap-primary" disabled={!!busy} onClick={applyEffect} title={`Apply: changes the ${selLen ? 'selection' : 'whole file'} with these settings. Undo (Ctrl+Z) takes it back`}>
                   Apply to {selLen ? 'selection' : 'whole file'}
                 </button>
               </div>
@@ -1206,38 +1330,38 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
 
           {panel === 'effects' && gen && (
             <div className="ap-fx-edit">
-              <button type="button" className="ap-back" onClick={() => setGen(null)}>
+              <button type="button" className="ap-back" onClick={() => setGen(null)} title="Back to the list of effects without inserting anything">
                 ← All effects
               </button>
               <h3>Generate</h3>
               <p className="ap-hint">Inserts at the cursor, or replaces the selection. Test tones, room tone, gaps.</p>
-              <label className="ap-param">
+              <label className="ap-param" title="Signal: Sine is a pure test tone; Square and Sawtooth are buzzy tones, Triangle a softer one; White noise is an even hiss; Pink noise is a softer, deeper hiss; Silence is an empty gap">
                 <span>Signal</span>
                 <select value={gen.shape} onChange={(e) => setGen({ ...gen, shape: e.target.value as ToneShape | 'silence' })}>
                   {GENERATORS.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
                 </select>
               </label>
               {gen.shape !== 'silence' && !gen.shape.includes('noise') && (
-                <label className="ap-param">
+                <label className="ap-param" title="Frequency: the pitch of the tone in hertz (vibrations per second). 440 Hz is the A above middle C; 1000 Hz is a common test tone">
                   <span>Frequency</span>
                   <input type="number" className="ap-num" min={1} max={sr / 2} value={gen.freq} onChange={(e) => setGen({ ...gen, freq: Number(e.target.value) || 440 })} />
                   <em>Hz</em>
                 </label>
               )}
-              <label className="ap-param">
+              <label className="ap-param" title="Length: how long the generated sound is, in seconds">
                 <span>Length</span>
                 <input type="number" className="ap-num" min={0.01} max={3600} step={0.1} value={gen.seconds} onChange={(e) => setGen({ ...gen, seconds: Math.max(0.01, Number(e.target.value) || 1) })} />
                 <em>s</em>
               </label>
               {gen.shape !== 'silence' && (
-                <label className="ap-param">
+                <label className="ap-param" title="Level: how loud it is, in dBFS. 0 is the most a file can hold; every −6 dB halves the level">
                   <span>Level</span>
                   <input type="number" className="ap-num" min={-96} max={0} step={0.5} value={gen.db} onChange={(e) => setGen({ ...gen, db: Math.min(0, Number(e.target.value) || -12) })} />
                   <em>dBFS</em>
                 </label>
               )}
               <div className="ap-fx-actions">
-                <button type="button" className="ap-btn ap-primary" onClick={insertGenerated}>
+                <button type="button" className="ap-btn ap-primary" onClick={insertGenerated} title="Insert: puts the generated sound at the cursor, pushing the rest later, or replaces the selection with it">
                   Insert
                 </button>
               </div>
@@ -1246,26 +1370,32 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
 
           {panel === 'analysis' && (
             <div className="ap-analysis">
-              <button type="button" className="ap-btn ap-primary" disabled={!!file.analyzing} onClick={analyze}>
+              <button
+                type="button"
+                className="ap-btn ap-primary"
+                disabled={!!file.analyzing}
+                onClick={analyze}
+                title={selLen ? 'Analyze selection: measures the loudness, peaks, DC offset and clipping of the selection (tempo and key need the whole file: press Esc to deselect first)' : 'Analyze whole file: measures loudness, peaks, DC offset and clipping, and detects the tempo (BPM) and musical key'}
+              >
                 {file.analyzing ? 'Analyzing…' : `Analyze ${selLen ? 'selection' : 'whole file'}`}
               </button>
               {(file.tempo || file.key) && (
                 <dl className="ap-stats">
                   {file.tempo && (
                     <>
-                      <dt>Tempo</dt>
+                      <dt title="Tempo: the detected speed of the beat, in beats per minute (BPM)">Tempo</dt>
                       <dd>
                         {file.tempo.bpm.toFixed(2)} BPM
                         <span className="ap-inline-btns">
-                          <button type="button" onClick={() => ((file.tempo = { ...file.tempo!, bpm: file.tempo!.bpm * 2 }), store.emit())} title="Double the detected tempo">×2</button>
-                          <button type="button" onClick={() => ((file.tempo = { ...file.tempo!, bpm: file.tempo!.bpm / 2 }), store.emit())} title="Halve the detected tempo">÷2</button>
+                          <button type="button" onClick={() => ((file.tempo = { ...file.tempo!, bpm: file.tempo!.bpm * 2 }), store.emit())} aria-label="Double the tempo" title="Double the detected tempo: use it when the detected tempo is half the real one (for example 87 for a track at 174)">×2</button>
+                          <button type="button" onClick={() => ((file.tempo = { ...file.tempo!, bpm: file.tempo!.bpm / 2 }), store.emit())} aria-label="Halve the tempo" title="Halve the detected tempo: use it when the detected tempo is double the real one (for example 170 for a track at 85)">÷2</button>
                         </span>
                       </dd>
                     </>
                   )}
                   {file.key && (
                     <>
-                      <dt>Key</dt>
+                      <dt title="Key: the detected musical key, then its Camelot and Open Key codes, which DJs use to find tracks that sound good mixed together">Key</dt>
                       <dd>
                         {file.key.name} · <b>{file.key.camelot}</b> · {file.key.openKey}
                       </dd>
@@ -1275,19 +1405,19 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
               )}
               {stats && stats.fileRev === `${file.id}:${file.rev}` && (
                 <dl className="ap-stats">
-                  <dt>Measured</dt>
+                  <dt title="What these figures were measured on: the selection or the whole file. They clear after the next edit">Measured</dt>
                   <dd>{stats.scope}</dd>
-                  <dt>Integrated loudness</dt>
+                  <dt title="Integrated loudness: how loud it sounds overall, in LUFS, the unit streaming services and broadcasters use. Closer to 0 is louder">Integrated loudness</dt>
                   <dd>{Number.isFinite(stats.levels.lufs) ? `${stats.levels.lufs.toFixed(1)} LUFS` : '—'}</dd>
-                  <dt>Sample peak</dt>
+                  <dt title="Sample peak: the highest single sample, in dBFS. 0 dBFS is the most a file can hold">Sample peak</dt>
                   <dd>{dbText(stats.levels.peakDb)} dBFS</dd>
-                  <dt>True peak</dt>
+                  <dt title="True peak: the highest level including the peaks between samples (what a player can actually output), in dBTP. Shown as a warning above −1 dBTP">True peak</dt>
                   <dd className={stats.levels.truePeakDb > -1 ? 'is-warn' : ''}>{dbText(stats.levels.truePeakDb)} dBTP</dd>
-                  <dt>RMS</dt>
+                  <dt title="RMS: the average level, in dBFS: a rough guide to how loud it sounds">RMS</dt>
                   <dd>{dbText(stats.levels.rmsDb)} dBFS</dd>
-                  <dt>DC offset</dt>
+                  <dt title="DC offset: how far the wave sits off the centre line, as a percentage of full scale. Fix it with Process ▸ Remove DC offset">DC offset</dt>
                   <dd>{stats.levels.dcOffsetPct.toFixed(3)} %</dd>
-                  <dt>Clipping</dt>
+                  <dt title="Clipping: places where the wave is stuck at the maximum for 3 or more samples in a row, which sounds like crackle or harsh distortion">Clipping</dt>
                   <dd className={stats.levels.clippedRuns ? 'is-warn' : ''}>{stats.levels.clippedRuns ? `${stats.levels.clippedRuns} places` : 'None'}</dd>
                 </dl>
               )}
@@ -1299,14 +1429,14 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
 
           {panel === 'markers' && (
             <div className="ap-markers">
-              <button type="button" className="ap-btn ap-text" onClick={addMarker}>
+              <button type="button" className="ap-btn ap-text" onClick={addMarker} title="Add marker (M): puts a marker at the cursor, or at the playhead while playing">
                 <Bookmark size={13} /> Add at cursor (M)
               </button>
               {file.markers.length === 0 && <p className="ap-hint">Markers are saved in WAV files as cue points, which DAWs and DJ software read.</p>}
               <ul>
                 {file.markers.map((m, i) => (
                   <li key={`${m.frame}-${i}`}>
-                    <button type="button" className="ap-marker-time" onClick={() => {
+                    <button type="button" className="ap-marker-time" title="Go to this marker: moves the cursor here and scrolls the waveform to show it" onClick={() => {
                       setCursor(m.frame);
                       setView((v) => clampView({ ...v, start: m.frame - (size.w * v.spp) / 3 }));
                     }}>
@@ -1315,13 +1445,14 @@ export function WaveEditor({ store, out, onError, active }: { store: AudioStore;
                     <input
                       value={m.label}
                       aria-label="Marker name"
+                      title="Marker name: type to rename it. Names are saved with the markers in WAV files"
                       onChange={(e) => {
                         file.markers = file.markers.map((x, j) => (j === i ? { ...x, label: e.target.value } : x));
                         file.dirty = true;
                         store.emit();
                       }}
                     />
-                    <button type="button" className="ap-icon" aria-label="Remove marker" onClick={() => {
+                    <button type="button" className="ap-icon" aria-label="Remove marker" title="Remove this marker (the audio is not changed)" onClick={() => {
                       file.markers = file.markers.filter((_, j) => j !== i);
                       file.dirty = true;
                       store.emit();

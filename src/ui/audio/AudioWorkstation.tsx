@@ -10,8 +10,9 @@
  * float PCM in memory, which is fine for a desktop with gigabytes but not for a phone browser.
  */
 import { forwardRef, lazy, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useState, type DragEvent as RDragEvent } from 'react';
-import { AudioLines, Disc3, Drum, FilePlus2, Layers, Music2, Pencil, Trash2, Waves } from 'lucide-react';
+import { AudioLines, CircleHelp, Disc3, Drum, FilePlus2, Layers, Music2, Pencil, Trash2, Waves } from 'lucide-react';
 import { cx } from '../components';
+import { openGuide } from '../help/open';
 import { mediabunny } from '../../core/media/video-engine';
 import { decodeAudio, bufferToData } from '../../core/studio/audio';
 import { frames, type AudioData } from '../../core/audio/edit';
@@ -69,6 +70,9 @@ export async function decodeNative(blob: Blob): Promise<AudioData> {
   if (!buf) throw new Error('This file has no sound that can be decoded.');
   return bufferToData(buf);
 }
+
+/** the help guide's section for each view */
+const GUIDE: Record<AudioView, string> = { edit: 'audio-pro-edit', multitrack: 'audio-pro-multitrack', dj: 'audio-pro-dj', sounds: 'audio-pro-sounds' };
 
 export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
   origin: { name: string; blob: Blob } | null;
@@ -183,20 +187,28 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
           <AudioLines size={18} /> Audio Pro
         </div>
         <div className="ap-views" role="tablist" aria-label="Audio Pro view">
-          <button type="button" role="tab" aria-selected={view === 'edit'} className={cx(view === 'edit' && 'is-active')} onClick={() => show('edit')} title="Waveform editor: cut, effects, restoration, analysis, markers">
+          <button type="button" role="tab" aria-selected={view === 'edit'} className={cx(view === 'edit' && 'is-active')} onClick={() => show('edit')} title="Edit: work on one file at a time. Select part of the waveform to cut, copy, fade or add effects to it; clean up noise and clicks; check loudness, tempo and key; add markers.">
             <Waves size={15} /> Edit
           </button>
-          <button type="button" role="tab" aria-selected={view === 'multitrack'} className={cx(view === 'multitrack' && 'is-active')} onClick={() => show('multitrack')} title="Arrange files on tracks, mix with faders, pan, EQ, sends; bounce to a new file">
+          <button type="button" role="tab" aria-selected={view === 'multitrack'} className={cx(view === 'multitrack' && 'is-active')} onClick={() => show('multitrack')} title="Multitrack: put several files on tracks side by side and in time, arrange them, set each track's level, EQ and effects in the mixer, then bounce the mix to one new file.">
             <Layers size={15} /> Multitrack
           </button>
-          <button type="button" role="tab" aria-selected={view === 'dj'} className={cx(view === 'dj' && 'is-active')} onClick={() => show('dj')} title="Two decks, sync, key lock, hot cues, loops, EQ, filter, crossfader, FX, beats and sample pads, record the mix">
+          <button type="button" role="tab" aria-selected={view === 'dj'} className={cx(view === 'dj' && 'is-active')} onClick={() => show('dj')} title="DJ: two decks to play and blend tracks live. Match their tempo with Sync, jump with hot cues, loop, EQ and filter, blend with the crossfader, fire sample pads and record your mix.">
             <Disc3 size={15} /> DJ
           </button>
-          <button type="button" role="tab" aria-selected={view === 'sounds'} className={cx(view === 'sounds' && 'is-active')} onClick={() => show('sounds')} title="Beats (house, hip-hop, trap, dubstep, drum & bass …), wubs and basses, DJ effects, computer sounds and backgrounds, made in any tempo and key">
+          <button type="button" role="tab" aria-selected={view === 'sounds'} className={cx(view === 'sounds' && 'is-active')} onClick={() => show('sounds')} title="Sounds: ready-made beats (house, hip-hop, trap, dubstep, drum & bass …), wubs and basslines, DJ effects, computer sounds and backgrounds. Set the tempo and key, then add them to your session.">
             <Drum size={15} /> Sounds
           </button>
         </div>
         <span className="ap-spacer" />
+        <button
+          type="button"
+          className="ap-btn ap-text ap-help-btn"
+          onClick={() => openGuide(GUIDE[view])}
+          title="Help: opens a step-by-step guide to this view, what each control does and how to use it. Hover over any control to see what it does."
+        >
+          <CircleHelp size={14} /> Guide
+        </button>
         {loading && (
           <span className="ap-loading" role="status">
             <span className="spinner" /> {loading}
@@ -245,7 +257,7 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
                     setRenaming(f.id);
                   } else if (e.key === 'Enter') store.setActive(f.id);
                 }}
-                title={`${view === 'edit' ? 'Edit this file' : 'Drag onto a track or deck'} · Delete removes it from the session · F2 renames it`}
+                title={`${view === 'edit' ? 'Click to edit this file. Drag it onto a Multitrack track or a DJ deck to use it there.' : 'Drag it onto a Multitrack track or a DJ deck to use it there. Clicking it picks the file the Edit view shows.'}\nF2 renames it; Delete removes it from the session (not from your disk). The numbers: length · sample rate · tempo (BPM) · key, once they are measured.`}
               >
                 <Music2 size={14} className="ap-file-icon" />
                 <div className="ap-file-main">
@@ -266,7 +278,7 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
                     />
                   ) : (
                     <span className="ap-file-name">
-                      {f.dirty && <span className="ap-dirty" title="Edited since it was opened or exported" />}
+                      {f.dirty && <span className="ap-dirty" title="Changed since it was opened or last saved: use Save as / Convert to keep the changes" />}
                       {f.name}
                     </span>
                   )}
@@ -277,14 +289,14 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
                   </span>
                 </div>
                 <div className="ap-file-actions">
-                  <button type="button" className="ap-icon" aria-label={`Rename ${f.name}`} onClick={(e) => {
+                  <button type="button" className="ap-icon" aria-label={`Rename ${f.name}`} title="Rename (F2)" onClick={(e) => {
                     e.stopPropagation();
                     setRenaming(f.id);
                   }}>
                     <Pencil size={12} />
                   </button>
                   {!f.primary && (
-                    <button type="button" className="ap-icon ap-file-remove" aria-label={`Remove ${f.name}`} title="Remove from the session (Delete)" onClick={(e) => {
+                    <button type="button" className="ap-icon ap-file-remove" aria-label={`Remove ${f.name}`} title="Remove from the session (Delete). The file on your disk is not touched." onClick={(e) => {
                       e.stopPropagation();
                       removeFile(f);
                     }}>

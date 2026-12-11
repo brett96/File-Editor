@@ -345,4 +345,49 @@ describe('DJ deck engine', () => {
     d.play();
     expect(d.position).toBe(0);
   });
+
+  it('a scheduled start begins on the frame asked for, the same for two decks; pause cancels it', () => {
+    const ones = new Float32Array(SR).fill(0.5);
+    const firstSound = (d: DeckCore, blocks: number) => {
+      const L = new Float32Array(128);
+      const R = new Float32Array(128);
+      for (let b = 0; b < blocks; b++) {
+        d.render(L, R, 128);
+        const i = L.findIndex((v) => v !== 0);
+        if (i >= 0) return b * 128 + i;
+      }
+      return -1;
+    };
+    const a = new DeckCore(SR);
+    const b = new DeckCore(SR);
+    a.load(ones, ones);
+    b.load(ones, ones);
+    a.playIn(300.4);
+    expect(a.armed).toBe(true);
+    expect(a.playing).toBe(false);
+    // starts within block 3 (frames 256…383), at frame 300; it fades in from 0, so the first
+    // non-zero sample is the one after
+    expect(firstSound(a, 10)).toBe(301);
+    expect(a.armed).toBe(false);
+    expect(a.playing).toBe(true);
+    // a second deck scheduled for the same moment, but told one block later, starts on the same frame
+    const c = new DeckCore(SR);
+    c.load(ones, ones);
+    c.playIn(300.4);
+    const L = new Float32Array(128);
+    const R = new Float32Array(128);
+    b.render(L, R, 128);
+    b.playIn(300.4 - 128);
+    expect(firstSound(b, 10) + 128).toBe(firstSound(c, 10));
+    // pause before the start cancels it
+    const d = new DeckCore(SR);
+    d.load(ones, ones);
+    d.playIn(1000);
+    d.pause();
+    expect(d.armed).toBe(false);
+    expect(firstSound(d, 20)).toBe(-1);
+    // a start that is already due plays at once
+    d.playIn(0);
+    expect(d.playing).toBe(true);
+  });
 });

@@ -65,7 +65,7 @@ export class DeckChannel {
   readonly node: AudioWorkletNode;
   readonly meter: AnalyserNode;
   /** the latest report from the audio thread */
-  report: DeckReport = { type: 'pos', position: 0, playing: false, speed: 0, scratching: false, time: 0, ended: false };
+  report: DeckReport = { type: 'pos', position: 0, playing: false, speed: 0, scratching: false, time: 0, ended: false, armed: false };
   onReport: ((r: DeckReport) => void) | null = null;
   /** the mixer's own listener (the sampler's clock) */
   tap: ((r: DeckReport) => void) | null = null;

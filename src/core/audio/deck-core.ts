@@ -43,6 +43,8 @@ export class DeckCore {
   private fadeIn = false;
   /** runs at the end of a block that faded out */
   private pending: (() => void)[] = [];
+  /** frames until a scheduled start (playIn); null = none */
+  private startIn: number | null = null;
 
   constructor(readonly sampleRate: number, blockSize = 128) {
     this.wsola = new Wsola(sampleRate);
@@ -60,7 +62,13 @@ export class DeckCore {
     this.playing = false;
     this.loop = null;
     this.ended = false;
+    this.startIn = null;
     this.wsola.reset();
+  }
+
+  /** a start is scheduled (playIn) and has not happened yet */
+  get armed(): boolean {
+    return this.startIn !== null;
   }
 
   /** the speed the track moves at now, frames per output frame */
@@ -97,6 +105,7 @@ export class DeckCore {
   }
 
   play() {
+    this.startIn = null;
     if (this.playing || !this.length) return;
     // from the top after the end; otherwise from what was heard last (with key lock the read
     // position ran up to a grain ahead)
@@ -108,7 +117,19 @@ export class DeckCore {
     this.wsola.reset();
   }
 
+  /**
+   * Starts playing `frames` output frames from now, to the sample: two decks given the same
+   * moment start together, and a deck can be started on the other deck's next beat. Pause or
+   * load cancels it.
+   */
+  playIn(frames: number) {
+    if (this.playing || !this.length) return;
+    if (!(frames > 0)) this.play();
+    else this.startIn = frames;
+  }
+
   pause() {
+    this.startIn = null;
     if (!this.playing) return;
     this.later(() => {
       this.playing = false;
@@ -192,6 +213,21 @@ export class DeckCore {
 
   /** Renders `n` frames (n ≤ the block size given to the constructor). */
   render(outL: Float32Array, outR: Float32Array, n: number) {
+    const s = this.startIn;
+    if (s !== null && s < n) {
+      // a scheduled start falls inside this block: what comes before it, then the start
+      const k = Math.max(0, Math.floor(s));
+      this.startIn = null;
+      if (k > 0) this.renderBlock(outL.subarray(0, k), outR.subarray(0, k), k);
+      this.play();
+      this.renderBlock(outL.subarray(k), outR.subarray(k), n - k);
+      return;
+    }
+    if (s !== null) this.startIn = s - n;
+    this.renderBlock(outL, outR, n);
+  }
+
+  private renderBlock(outL: Float32Array, outR: Float32Array, n: number) {
     const L = this.rawL;
     const R = this.rawR;
     if (!this.audible()) {

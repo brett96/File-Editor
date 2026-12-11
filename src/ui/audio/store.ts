@@ -21,7 +21,7 @@ export interface PadSlot {
 }
 
 /** What the Sounds view opens next (the DJ's Edit buttons). */
-export type SoundsRequest = { kind: 'beat'; pattern: BeatPattern } | { kind: 'sound'; soundId: string; values?: Record<string, number | string> };
+export type SoundsRequest = { kind: 'beat'; pattern: BeatPattern } | { kind: 'sound'; soundId: string; values?: Record<string, number | string>; /** the DJ pad it came from: Put on pad goes back to it */ pad?: number };
 
 export interface AudioFile {
   id: string;
@@ -189,6 +189,18 @@ export function formatClock(sec: number, decimals = 3): string {
   s -= m * 60;
   const ss = s.toFixed(decimals).padStart(decimals ? decimals + 3 : 2, '0');
   return `${neg ? '−' : ''}${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${ss}`;
+}
+
+/** Reads a time typed as "1:23.456", "83.456", "1:02:03.5" or "83 s" (seconds); null if it is not one. */
+export function parseClock(text: string): number | null {
+  const t = text.trim().replace(/\s*s(ec(onds?)?)?$/i, '').replace(',', '.');
+  if (!t) return null;
+  const parts = t.split(':');
+  if (parts.length > 3) return null;
+  // whole numbers, and a fraction on the last part only
+  if (parts.some((p, i) => !(i === parts.length - 1 ? /^(\d+\.?\d*|\.\d+)$/ : /^\d+$/).test(p))) return null;
+  const sec = parts.reduce((a, p) => a * 60 + Number(p), 0);
+  return Number.isFinite(sec) ? sec : null;
 }
 
 export const dbText = (db: number, digits = 1) => (Number.isFinite(db) ? `${db > 0 ? '+' : db < 0 ? '−' : ''}${Math.abs(db).toFixed(digits)}` : '−∞');

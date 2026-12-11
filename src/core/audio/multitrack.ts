@@ -57,9 +57,14 @@ export interface MtSession {
   /** delay time in beats */
   delayBeats: number;
   delayFeedback: number;
-  /** snap clip moves to the beat grid */
+  /** snapping: clip moves and trims stick to the grid, the playhead and other clips' edges */
   snap: boolean;
+  /** the grid's step */
+  grid: MtGrid;
 }
+
+/** A bar, or a beat (1) divided by 2, 4, 8 or 16. */
+export type MtGrid = 'bar' | 1 | 0.5 | 0.25 | 0.125 | 0.0625;
 
 export const TRACK_COLORS = ['#4fb3ff', '#ff8a5b', '#7bd88f', '#c792ea', '#ffd166', '#5ee6d0', '#ff6b9a', '#a3b8ff'];
 
@@ -88,10 +93,51 @@ export function newTrack(index: number, name = `Track ${index + 1}`): MtTrack {
 }
 
 export function newSession(): MtSession {
-  return { tracks: [0, 1, 2, 3].map((i) => newTrack(i)), bpm: 120, beatsPerBar: 4, masterDb: 0, limiter: true, reverbDecay: 2.2, delayBeats: 0.75, delayFeedback: 35, snap: true };
+  return { tracks: [0, 1, 2, 3].map((i) => newTrack(i)), bpm: 120, beatsPerBar: 4, masterDb: 0, limiter: true, reverbDecay: 2.2, delayBeats: 0.75, delayFeedback: 35, snap: true, grid: 1 };
 }
 
 export const clipEnd = (c: MtClip) => c.start + c.length;
+
+/** Seconds per grid step. */
+export function gridStep(s: Pick<MtSession, 'bpm' | 'beatsPerBar' | 'grid'>): number {
+  const beat = 60 / s.bpm;
+  return s.grid === 'bar' ? beat * s.beatsPerBar : beat * s.grid;
+}
+
+/**
+ * Where a clip dragged to `start` lands when snapping: if its start or its end comes within
+ * `tol` seconds of a target (the playhead, another clip's start or end, the session start) it
+ * sticks to the nearest such target; otherwise its start goes to the nearest grid line (`step`
+ * seconds; 0 = no grid). `guide` is the target it stuck to, if any (drawn as a line).
+ */
+export function snapClipStart(start: number, length: number, targets: number[], tol: number, step: number): { start: number; guide: number | null } {
+  let best: { start: number; guide: number; d: number } | null = null;
+  for (const t of targets) {
+    const ds = Math.abs(start - t);
+    if (ds <= tol && (!best || ds < best.d)) best = { start: t, guide: t, d: ds };
+    const de = Math.abs(start + length - t);
+    if (de <= tol && t - length >= 0 && (!best || de < best.d)) best = { start: t - length, guide: t, d: de };
+  }
+  if (best) return { start: best.start, guide: best.guide };
+  return { start: Math.max(0, step > 0 ? Math.round(start / step) * step : start), guide: null };
+}
+
+/** The same for one edge (a trim): the nearest target within `tol`, else the nearest grid line. */
+export function snapEdge(t: number, targets: number[], tol: number, step: number): { t: number; guide: number | null } {
+  let best: number | null = null;
+  for (const x of targets) if (Math.abs(t - x) <= tol && (best === null || Math.abs(t - x) < Math.abs(t - best))) best = x;
+  if (best !== null) return { t: best, guide: best };
+  return { t: step > 0 ? Math.round(t / step) * step : t, guide: null };
+}
+
+/** Where a clip goes when nudged one step (`dir` ±1): with a grid, to the next grid line that way; without, by `step` seconds. */
+export function nudgeTime(t: number, dir: 1 | -1, step: number, onGrid: boolean): number {
+  if (!onGrid) return Math.max(0, t + dir * step);
+  const k = t / step;
+  // a time already on a line moves a whole step; one between lines goes to the next line
+  const next = dir > 0 ? Math.floor(k + 1e-6) + 1 : Math.ceil(k - 1e-6) - 1;
+  return Math.max(0, next * step);
+}
 
 export function sessionDuration(s: MtSession): number {
   let d = 0;

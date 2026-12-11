@@ -67,6 +67,8 @@ const ms = (key: string, label: string, def: number, min: number, max: number, s
 
 export const FADE_CURVES: FadeCurve[] = ['equal-power', 'linear', 's-curve', 'logarithmic', 'exponential'];
 const FADE_LABELS = ['Equal power', 'Linear', 'S-curve', 'Fast start (log)', 'Slow start (exp)'];
+/** a fade-out runs the same curves backwards: the log curve holds the level and drops late, the exp one drops early */
+const FADE_OUT_LABELS = ['Equal power', 'Linear', 'S-curve', 'Slow start (log)', 'Fast start (exp)'];
 
 export const EFFECTS: EffectDef[] = [
   { id: 'amplify', label: 'Amplify', group: 'Amplitude', description: 'Raise or lower the level by a fixed amount.', params: [db('gain', 'Gain', 3, -48, 24)] },
@@ -82,7 +84,7 @@ export const EFFECTS: EffectDef[] = [
     ],
   },
   { id: 'fade-in', label: 'Fade in', group: 'Amplitude', description: 'Fade the selection up from silence.', params: [{ key: 'curve', label: 'Curve', min: 0, max: 4, step: 1, default: 0, options: FADE_LABELS }] },
-  { id: 'fade-out', label: 'Fade out', group: 'Amplitude', description: 'Fade the selection down to silence.', params: [{ key: 'curve', label: 'Curve', min: 0, max: 4, step: 1, default: 0, options: FADE_LABELS }] },
+  { id: 'fade-out', label: 'Fade out', group: 'Amplitude', description: 'Fade the selection down to silence.', params: [{ key: 'curve', label: 'Curve', min: 0, max: 4, step: 1, default: 0, options: FADE_OUT_LABELS }] },
   {
     id: 'eq',
     label: 'Parametric EQ',

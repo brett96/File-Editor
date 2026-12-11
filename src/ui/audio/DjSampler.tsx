@@ -217,7 +217,7 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
   const editPad = (k: number) => {
     const p = pads[k];
     if (!p) return;
-    store.soundsRequest = { kind: 'sound', soundId: p.soundId, values: { ...p.values } };
+    store.soundsRequest = { kind: 'sound', soundId: p.soundId, values: { ...p.values }, pad: k };
     showView('sounds');
   };
 
@@ -227,13 +227,13 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
   return (
     <section className={cx('ap-smp', !open && 'is-closed')} aria-label="Beats and samples">
       <div className="ap-smp-row">
-        <button type="button" className="ap-smp-title" aria-expanded={open} onClick={() => setOpen((v) => !v)} title="Show or hide the beat player and the sample pads">
+        <button type="button" className="ap-smp-title" aria-expanded={open} onClick={() => setOpen((v) => !v)} title={open ? 'Hide the pads and the beat settings (anything playing carries on, and the pad keys still work)' : 'Show the eight sample pads and the beat settings (clock, tempo, key and levels)'}>
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Beats &amp; samples
         </button>
-        <button type="button" className={cx('ap-btn', 'ap-play', beatOn && 'is-on')} disabled={!mixer || !beatReady} onClick={toggleBeat} title={beatOn ? 'Stop the beat' : 'Start the beat (on the next beat, in time with the clock)'}>
+        <button type="button" className={cx('ap-btn', 'ap-play', beatOn && 'is-on')} disabled={!mixer || !beatReady} onClick={toggleBeat} aria-label={beatOn ? 'Stop the beat' : 'Start the beat'} title={beatOn ? 'Stop the beat' : 'Start the beat: it comes in on the next beat, in time with the clock (the deck it follows, or its own tempo)'}>
           {beatOn ? <Square size={13} /> : <Play size={15} />}
         </button>
-        <select className="ap-smp-beat" value={pattern.id} onChange={(e) => chooseBeat(e.target.value)} aria-label="Beat" title={pattern.description ?? pattern.name}>
+        <select className="ap-smp-beat" value={pattern.id} onChange={(e) => chooseBeat(e.target.value)} aria-label="Beat" title={`Beat: ${pattern.name}${pattern.description ? `. ${pattern.description}` : ''}\nPick a genre groove or one of My beats; a playing beat switches over without stopping. When no deck's tempo is followed, the tempo changes to the new beat's own.`}>
           {sentFromSounds && <option value={pattern.id}>{pattern.name} (from Sounds)</option>}
           {GENRES.map((g) => (
             <optgroup key={g} label={g}>
@@ -246,27 +246,27 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
             </optgroup>
           )}
         </select>
-        <button type="button" className="ap-icon" onClick={editBeat} aria-label="Edit the beat in Sounds" title="Edit this beat in Sounds (steps, kit, bass line)">
+        <button type="button" className="ap-icon" onClick={editBeat} aria-label="Edit the beat in Sounds" title="Edit this beat in Sounds: change its steps, drums, kit and bass line, then press Use in DJ there to bring it back">
           <Pencil size={13} />
         </button>
-        <span className="ap-smp-lights" aria-hidden="true">
+        <span className="ap-smp-lights" aria-hidden="true" title="Beat lights: which beat of the bar (1 to 4) the clock is on">
           {[0, 1, 2, 3].map((i) => <span key={i} ref={(el) => void (lights.current[i] = el)} />)}
         </span>
         {open && (
           <>
             <div className="ap-seg" role="group" aria-label="Beat clock">
               {([0, 1, 'free'] as Follow[]).map((f) => (
-                <button key={String(f)} type="button" className={cx(follow === f && 'is-on')} aria-pressed={follow === f} onClick={() => setFollow(f)} title={f === 'free' ? 'Run at its own tempo' : `Follow deck ${f ? 'B' : 'A'}: its tempo, key and beat grid`}>
+                <button key={String(f)} type="button" className={cx(follow === f && 'is-on')} aria-pressed={follow === f} onClick={() => setFollow(f)} title={f === 'free' ? 'Free: the beat and pads run at the tempo you type, not tied to a deck' : `Follow deck ${f ? 'B' : 'A'}: the beat and pads take its tempo and beat grid (and its key, with Key on auto), so they stay in time with it even when you move its tempo fader`}>
                   {f === 'free' ? 'Free' : f ? 'B' : 'A'}
                 </button>
               ))}
             </div>
             {following ? (
-              <span className="ap-smp-bpm" title={`Deck ${deckName}'s tempo`}>
+              <span className="ap-smp-bpm" title={`Deck ${deckName}'s tempo as it plays now (its track's BPM at its tempo fader setting): the beat and pads follow it`}>
                 <b>{tempo.toFixed(2)}</b> BPM
               </span>
             ) : (
-              <label className="ap-inline-field" title={follow === 'free' ? 'The tempo of the beat and pads' : `Deck ${deckName} ${fd?.loaded ? 'has no tempo' : 'is empty'}: running at this tempo until it has a track with one`}>
+              <label className="ap-inline-field" title={follow === 'free' ? 'Tempo of the beat and pads in BPM (beats per minute, 40–300)' : `Deck ${deckName} ${fd?.loaded ? 'has no tempo' : 'is empty'}: the beat and pads run at this tempo (BPM) until it has a track with one`}>
                 <input type="number" min={40} max={300} step={0.1} value={freeBpm} onChange={(e) => {
                   const v = Number(e.target.value);
                   if (v >= 40 && v <= 300) setFreeBpm(v);
@@ -274,17 +274,17 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
                 BPM{follow !== 'free' && <small className="ap-smp-note"> (deck {deckName} {fd?.loaded ? 'has no tempo' : 'is empty'})</small>}
               </label>
             )}
-            <select value={keyChoice} onChange={(e) => setKeyChoice(e.target.value === 'auto' ? 'auto' : Number(e.target.value))} aria-label="Key of the beat's bass and the tonal pads" title="The key the bass line, wubs and other tonal pads are made in">
+            <select value={keyChoice} onChange={(e) => setKeyChoice(e.target.value === 'auto' ? 'auto' : Number(e.target.value))} aria-label="Key of the beat's bass and the tonal pads" title={`Key the beat's bass line and the tonal pads (wubs, pads, arpeggios …) are made in; drums have no key. Auto (now ${keyName(autoKey.tonic, autoKey.mode)}) takes the followed deck's key, so they are in tune with its track, or else the beat's own. Pick a key to choose it yourself.`}>
               <option value="auto">Key: auto · {keyName(autoKey.tonic, autoKey.mode)}</option>
               {Array.from({ length: 24 }, (_, i) => {
                 const m: Mode = i >= 12 ? 'major' : 'minor';
                 return <option key={i} value={i}>{NOTE_NAMES[i % 12]} {m} · {keyOf(i % 12, m).camelot}</option>;
               })}
             </select>
-            <Knob label="Beat" value={beatVol} min={0} max={1} reset={0.8} step={0.01} onChange={setBeatVol} format={pct} size={28} />
-            <Knob label="Filter" value={beatFilter} min={-1} max={1} reset={0} step={0.01} bipolar onChange={setBeatFilter} format={filterFmt} size={28} color="#5ee6d0" />
-            <Knob label="Pads" value={padVol} min={0} max={1} reset={0.8} step={0.01} onChange={setPadVol} format={pct} size={28} color="#ffd166" />
-            <button type="button" className={cx('ap-pfl', cue && 'is-on')} aria-pressed={cue} onClick={() => setCue((v) => !v)} title="Hear the beat and pads in the headphone cue">
+            <Knob label="Beat" value={beatVol} min={0} max={1} reset={0.8} step={0.01} onChange={setBeatVol} format={pct} size={28} help="Volume of the beat. The beat and pads go straight to the main mix: the crossfader and the channel faders do not change them." />
+            <Knob label="Filter" value={beatFilter} min={-1} max={1} reset={0} step={0.01} bipolar onChange={setBeatFilter} format={filterFmt} size={28} color="#5ee6d0" help="One-knob filter on the beat (not the pads). Left (LP): muffled, only the bass is left. Right (HP): thin, the bass goes. Centre: off. Great for build-ups and for bringing the beat in or out smoothly." />
+            <Knob label="Pads" value={padVol} min={0} max={1} reset={0.8} step={0.01} onChange={setPadVol} format={pct} size={28} color="#ffd166" help="Volume of all eight pads together. Like the beat, they go straight to the main mix." />
+            <button type="button" className={cx('ap-pfl', cue && 'is-on')} aria-pressed={cue} onClick={() => setCue((v) => !v)} aria-label="Headphone cue for the beat and pads" title="Headphone cue: hear the beat and pads in your headphones too. Turn on Split (in the mixer) to get the cue in one ear and the main mix in the other. They stay in the main mix as well.">
               <Headphones size={14} />
             </button>
           </>
@@ -303,7 +303,7 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
                 return (
                   <div key={k} className="ap-smp-pad is-editing" style={{ borderColor: color }}>
                     <span className="ap-smp-pad-key">{k + 1} · {PAD_KEYS[k].toUpperCase()}</span>
-                    <select value={p?.soundId ?? ''} aria-label={`Pad ${k + 1} sound`} onChange={(e) => setPad(store, k, e.target.value ? { soundId: e.target.value, values: {} } : null)}>
+                    <select value={p?.soundId ?? ''} aria-label={`Pad ${k + 1} sound`} title={`Sound on pad ${k + 1} (key ${PAD_KEYS[k].toUpperCase()}). A new choice starts with its default settings; the pencil opens it in Sounds to change them.`} onChange={(e) => setPad(store, k, e.target.value ? { soundId: e.target.value, values: {} } : null)}>
                       <option value="">Empty</option>
                       {SOUND_CATEGORIES.map((c) => (
                         <optgroup key={c.id} label={c.name}>
@@ -312,10 +312,10 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
                       ))}
                     </select>
                     <div className="ap-smp-pad-tools">
-                      <button type="button" className="ap-icon" disabled={!p} onClick={() => editPad(k)} aria-label={`Edit pad ${k + 1} in Sounds`} title="Change its settings in Sounds">
+                      <button type="button" className="ap-icon" disabled={!p} onClick={() => editPad(k)} aria-label={`Edit pad ${k + 1} in Sounds`} title={`Change this sound's settings in Sounds (Pad ${k + 1} is picked there for you); press Put on pad to update this pad`}>
                         <Pencil size={12} />
                       </button>
-                      <button type="button" className="ap-icon" disabled={!p} onClick={() => setPad(store, k, null)} aria-label={`Clear pad ${k + 1}`} title="Clear this pad">
+                      <button type="button" className="ap-icon" disabled={!p} onClick={() => setPad(store, k, null)} aria-label={`Clear pad ${k + 1}`} title={`Clear pad ${k + 1}: it becomes empty`}>
                         <X size={12} />
                       </button>
                     </div>
@@ -338,7 +338,11 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
                       trigger(k);
                     }
                   }}
-                  title={def ? `${def.name} (key ${PAD_KEYS[k].toUpperCase()}): ${def.loop ? 'press to start on the next beat, press again to stop' : def.synced ? 'plays from the next beat' : 'plays at once'}. ${def.description}` : 'Empty: press Edit pads to choose a sound'}
+                  title={
+                    def
+                      ? `Pad ${k + 1} (${PAD_KEYS[k].toUpperCase()}), ${def.name}: ${def.loop ? `a loop, press to start it ${quantize ? 'on the next beat (Quantize is on)' : 'at once, in time with the clock (Quantize is off)'}; press again to stop` : `a one-shot, plays ${def.synced ? (quantize ? 'from the next beat (Quantize is on)' : 'at once (Quantize is off)') : 'at once'}; press again to restart it`}.${ready[k] ? '' : ' Getting it ready…'}\n${def.description}`
+                      : `Pad ${k + 1} (${PAD_KEYS[k].toUpperCase()}) is empty: press Edit pads to choose a sound, or use Put on pad in Sounds`
+                  }
                 >
                   <span className="ap-smp-pad-key">{k + 1} · {PAD_KEYS[k].toUpperCase()}</span>
                   <span className="ap-smp-pad-name">{def?.name ?? 'Empty'}</span>
@@ -348,14 +352,14 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
             })}
           </div>
           <div className="ap-smp-padtools">
-            <button type="button" className="ap-btn ap-text" disabled={!mixer || !padMask} onClick={() => mixer?.sampler.send({ type: 'stop-pads' })} title="Stop every pad">
+            <button type="button" className="ap-btn ap-text" disabled={!mixer || !padMask} onClick={() => mixer?.sampler.send({ type: 'stop-pads' })} title="Stop pads: stops every pad that is playing (the beat carries on)">
               <Square size={12} /> Stop pads
             </button>
-            <button type="button" className={cx('ap-btn', 'ap-text', editPads && 'is-on')} aria-pressed={editPads} onClick={() => setEditPads((v) => !v)} title="Choose, edit or clear the pads' sounds">
+            <button type="button" className={cx('ap-btn', 'ap-text', editPads && 'is-on')} aria-pressed={editPads} onClick={() => setEditPads((v) => !v)} title={editPads ? 'Done: back to playing the pads' : "Edit pads: choose each pad's sound, open it in Sounds to change its settings, or clear it"}>
               <Pencil size={12} /> {editPads ? 'Done' : 'Edit pads'}
             </button>
             {editPads && (
-              <button type="button" className="ap-btn ap-text" onClick={() => window.confirm('Put the starter sounds back on all eight pads?') && resetPads(store)} title="The starter set: air horn, siren, riser, impact, wub, laser, bleeps, vinyl">
+              <button type="button" className="ap-btn ap-text" onClick={() => window.confirm('Put the starter sounds back on all eight pads?') && resetPads(store)} title="Starter set: puts the eight starter sounds back on the pads (air horn, siren, riser, impact, wub, laser, bleeps, vinyl crackle), replacing what is there. You are asked first.">
                 <RotateCcw size={12} /> Starter set
               </button>
             )}
