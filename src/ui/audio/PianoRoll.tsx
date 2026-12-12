@@ -6,7 +6,7 @@
  * the clip's audio again. Drawn on canvases: a long MIDI part can hold thousands of notes.
  */
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
-import { Piano, Play, Square, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Download, Piano, Play, Square, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { cx } from '../components';
 import { clipBeats, type MtClip, type MtTrack } from '../../core/audio/multitrack';
 import { INSTRUMENTS, defaultInstrument, drumName, instrumentDef, instrumentValue, isBlackKey, moveNotes, noteLabel, notesInBox, quantizeNotes, regionNotes, resizeNotes, snapBeat, transposeNotes, type InstrumentId, type InstrumentParam, type InstrumentSettings, type MtNote } from '../../core/audio/notes';
@@ -75,6 +75,8 @@ export interface PianoRollProps {
   /** this clip is playing on its own */
   auditioning: boolean;
   onAudition: () => void;
+  /** saves the clip's notes as a MIDI file */
+  onExport?: () => void;
   /** a drag starts (one undo step for all of it) */
   onBegin: () => void;
   /** while dragging: the notes now, and the clip's new length in beats if they run past its end */
@@ -88,7 +90,7 @@ export interface PianoRollProps {
   onClose: () => void;
 }
 
-export function PianoRoll({ track, clip, bpm, beatsPerBar, clock, running, auditioning, onAudition, onBegin, onPreview, onEnd, onCommit, onInstrument, onNotePreview, onClose }: PianoRollProps) {
+export function PianoRoll({ track, clip, bpm, beatsPerBar, clock, running, auditioning, onAudition, onExport, onBegin, onPreview, onEnd, onCommit, onInstrument, onNotePreview, onClose }: PianoRollProps) {
   const notes = useMemo(() => clip.notes ?? [], [clip.notes]);
   const inst = track.instrument ?? defaultInstrument('wub');
   const def = instrumentDef(inst.id);
@@ -605,6 +607,17 @@ export function PianoRoll({ track, clip, bpm, beatsPerBar, clock, running, audit
         >
           {auditioning ? <Square size={12} /> : <Play size={13} />} {auditioning ? 'Stop' : 'Play clip'}
         </button>
+        {onExport && (
+          <button
+            type="button"
+            className="ap-btn ap-text"
+            onClick={onExport}
+            disabled={!(clip.notes ?? []).length}
+            title="Save .mid: saves the notes this clip plays as a MIDI file (at the session's tempo), to open in another music program or a DAW with its own plugins."
+          >
+            <Download size={13} /> .mid
+          </button>
+        )}
         <label className="ap-inline-field" title="Grid: the steps that drawn, moved and stretched notes snap to, and that Quantize and ← / → use. Hold Alt while dragging to place a note freely. Triplets fit three notes in the time of two.">
           Grid
           <select value={gridId} onChange={(e) => setGridId(e.target.value)}>

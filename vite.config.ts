@@ -53,7 +53,8 @@ export default defineConfig({
   worker: { format: 'es' },
   test: {
     environment: 'node',
-    include: ['tests/**/*.test.ts'],
+    // (.tsx tests render React views; they choose jsdom with a `// @vitest-environment jsdom` line)
+    include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
     testTimeout: 60000,
   },
 });

@@ -206,9 +206,32 @@ export interface MidiPart {
 /** the shortest a note becomes (a drum hit stored with no length still sounds and can be grabbed) */
 const MIN_BEATS = 1 / 32;
 
+/**
+ * Ticks to beats at the file's first tempo, following its tempo changes: a note keeps the time it
+ * plays at (seconds), so a song that speeds up or slows down still sounds right on a session with
+ * one tempo. With one tempo this is simply ticks / ppq. (The first tempo counts from the start,
+ * as players treat it.)
+ */
+export function midiBeatClock(m: MidiFile): (tick: number) => number {
+  const ts = m.tempos.filter((t) => t.bpm > 0);
+  if (ts.length <= 1) return (tick) => tick / m.ppq;
+  const first = ts[0].bpm;
+  // seconds at the start of each tempo's stretch
+  const at: number[] = [0];
+  for (let k = 1; k < ts.length; k++) at.push(at[k - 1] + ((ts[k].tick - Math.max(0, ts[k - 1].tick)) * 60) / (ts[k - 1].bpm * m.ppq));
+  return (tick) => {
+    let k = 0;
+    while (k + 1 < ts.length && ts[k + 1].tick <= tick) k++;
+    const from = k === 0 ? 0 : ts[k].tick;
+    const sec = at[k] + ((tick - from) * 60) / (ts[k].bpm * m.ppq);
+    return (sec * first) / 60;
+  };
+}
+
 /** One part per track and channel that has notes, in the file's order. */
 export function midiParts(m: MidiFile): MidiPart[] {
   const parts: MidiPart[] = [];
+  const beatOf = midiBeatClock(m);
   m.tracks.forEach((t, ti) => {
     const byCh = new Map<number, MidiNote[]>();
     for (const x of t.notes) {
@@ -218,7 +241,10 @@ export function midiParts(m: MidiFile): MidiPart[] {
     }
     const chans = [...byCh.keys()].sort((a, b) => a - b);
     for (const ch of chans) {
-      const notes: MtNote[] = byCh.get(ch)!.map((x) => ({ pitch: x.pitch, start: x.tick / m.ppq, length: Math.max(MIN_BEATS, x.ticks / m.ppq), velocity: Math.max(1, Math.min(127, x.velocity)) }));
+      const notes: MtNote[] = byCh.get(ch)!.map((x) => {
+        const start = beatOf(x.tick);
+        return { pitch: x.pitch, start, length: Math.max(MIN_BEATS, beatOf(x.tick + x.ticks) - start), velocity: Math.max(1, Math.min(127, x.velocity)) };
+      });
       const program = t.programs[ch] ?? null;
       const own = t.name.trim();
       const kind = ch === 9 ? 'Drums' : program !== null ? GM_FAMILIES[(program >> 3) & 15] : null;
@@ -228,4 +254,62 @@ export function midiParts(m: MidiFile): MidiPart[] {
     }
   });
   return parts;
+}
+
+// ── writing ──
+
+export interface MidiOutPart {
+  name: string;
+  /** 0 … 15 (9 is General MIDI drums) */
+  channel: number;
+  /** General MIDI program, if any */
+  program?: number | null;
+  /** beats from the start */
+  notes: MtNote[];
+}
+
+/**
+ * A standard MIDI file (format 1, 480 ticks a beat): a tempo track (tempo and time signature), then one
+ * track per part. Notes keep their beats, so any program reads them on its own grid at this tempo.
+ */
+export function writeMidi(parts: MidiOutPart[], bpm: number, beatsPerBar = 4): Uint8Array {
+  const ppq = 480;
+  const vlq = (n: number) => {
+    const out = [n & 0x7f];
+    for (n = Math.floor(n / 128); n > 0; n = Math.floor(n / 128)) out.unshift((n & 0x7f) | 0x80);
+    return out;
+  };
+  const u32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const bytes = (str: string) => Array.from(new TextEncoder().encode(str));
+  const chunk = (id: string, body: number[]) => [...bytes(id), ...u32(body.length), ...body];
+  const metaText = (type: number, str: string) => {
+    const b = bytes(str).slice(0, 127);
+    return [0, 0xff, type, b.length, ...b];
+  };
+  const us = Math.round(60e6 / Math.max(1, bpm));
+  const den = 2; // quarter notes
+  const tempoTrack = [...metaText(0x03, 'Tempo'), 0, 0xff, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255, 0, 0xff, 0x58, 4, Math.max(1, Math.min(255, beatsPerBar)), den, 24, 8, 0, 0xff, 0x2f, 0];
+  const tracks = parts.map((p) => {
+    const ch = Math.max(0, Math.min(15, p.channel)) & 15;
+    const evs: { tick: number; on: boolean; pitch: number; vel: number }[] = [];
+    for (const n of p.notes) {
+      const t0 = Math.max(0, Math.round(n.start * ppq));
+      const t1 = Math.max(t0 + 1, Math.round((n.start + n.length) * ppq));
+      const pitch = Math.max(0, Math.min(127, Math.round(n.pitch)));
+      evs.push({ tick: t0, on: true, pitch, vel: Math.max(1, Math.min(127, Math.round(n.velocity))) }, { tick: t1, on: false, pitch, vel: 0 });
+    }
+    // offs before ons at the same tick, so a repeated note is not cut short
+    evs.sort((a, b) => a.tick - b.tick || Number(a.on) - Number(b.on));
+    const body = [...metaText(0x03, p.name)];
+    if (p.program != null && ch !== 9) body.push(0, 0xc0 | ch, Math.max(0, Math.min(127, p.program)));
+    let last = 0;
+    for (const e of evs) {
+      body.push(...vlq(e.tick - last), (e.on ? 0x90 : 0x80) | ch, e.pitch, e.on ? e.vel : 0);
+      last = e.tick;
+    }
+    body.push(0, 0xff, 0x2f, 0);
+    return chunk('MTrk', body);
+  });
+  const head = chunk('MThd', [0, 1, 0, tracks.length + 1, (ppq >> 8) & 255, ppq & 255]);
+  return new Uint8Array([...head, ...chunk('MTrk', tempoTrack), ...tracks.flat()]);
 }

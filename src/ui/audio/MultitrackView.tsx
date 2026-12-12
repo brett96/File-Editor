@@ -12,7 +12,7 @@ import { openGuide } from '../help/open';
 import { columnPeaks } from '../../core/audio/analysis';
 import { autoParam, valueAt, type AutoParam, type AutoPoint } from '../../core/audio/automation';
 import { frames } from '../../core/audio/edit';
-import { midiParts, midiTempo, parseMidi } from '../../core/audio/midi-file';
+import { midiParts, midiTempo, parseMidi, writeMidi } from '../../core/audio/midi-file';
 import {
   automated,
   bounceSession,
@@ -109,13 +109,15 @@ type DragState =
   | { kind: 'move'; clipId: string; fromTrack: string; x0: number; y0: number; start0: number; moved: boolean; before: MtSession }
   | { kind: 'trim-l' | 'trim-r' | 'fade-in' | 'fade-out'; clipId: string; trackId: string; x0: number; c0: MtClip; before: MtSession; moved: boolean };
 
-export function MultitrackView({ store, out, onError, onInfo, active, registerStop }: {
+export function MultitrackView({ store, out, onError, onInfo, active, registerStop, addFile }: {
   store: AudioStore;
   out: AudioOut;
   onError: (msg: string) => void;
   onInfo: (msg: string) => void;
   active: boolean;
   registerStop: (fn: () => void) => () => void;
+  /** adds a file dropped from the desktop to Files (null if it could not be decoded) */
+  addFile?: (f: File) => Promise<AudioFile | null>;
 }) {
   const version = useStore(store);
   const [s, setS] = useState<MtSession>(newSession);
@@ -642,6 +644,21 @@ export function MultitrackView({ store, out, onError, onInfo, active, registerSt
     commit({ ...s, tracks: [...s.tracks, { ...t, clips: [c] }] });
     openNotes(c.id);
   };
+  /** the notes a clip plays (from its trimmed start, which becomes beat 0), as a .mid download */
+  const exportClipMidi = (t: MtTrack, c: MtClip) => {
+    const { from, to } = clipBeats(c, s.bpm);
+    const notes = (c.notes ?? []).filter((n) => n.start >= from - 1e-6 && n.start < to - 1e-6).map((n) => ({ ...n, start: n.start - from }));
+    if (!notes.length) return onInfo('This clip plays no notes, so there is nothing to save.');
+    const drums = t.instrument?.id === 'drums';
+    const bytes = writeMidi([{ name: t.name, channel: drums ? 9 : 0, notes }], s.bpm, s.beatsPerBar);
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'audio/midi' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${t.name.replace(/[\\/:*?"<>|]+/g, '_') || 'notes'}.mid`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    onInfo(`Saved ${notes.length} note${notes.length > 1 ? 's' : ''} of ${t.name} as a MIDI file at ${s.bpm} BPM.`);
+  };
   const openNotes = (clipId: string) => {
     setSel(clipId);
     setEditId(clipId);
@@ -723,7 +740,7 @@ export function MultitrackView({ store, out, onError, onInfo, active, registerSt
         base = withBpm(cur, fileBpm);
         const ts = m.timeSignature;
         if (ts && ts.den === 4 && ts.num >= 2 && ts.num <= 7) base = { ...base, beatsPerBar: ts.num };
-        base = { ...base, tracks: base.tracks.filter((t) => t.clips.length || lanesOf(t).length || isInstrument(t) || !/^Track \d+$/.test(t.name)) };
+        base = { ...base, tracks: base.tracks.filter((t) => t.clips.length || lanesOf(t).length || t.wobble?.on || isInstrument(t) || !/^Track \d+$/.test(t.name)) };
       }
       const bar = (60 / base.bpm) * base.beatsPerBar;
       let startAt = fresh ? 0 : Math.max(0, at ?? (playing ? now() : playhead));
@@ -744,15 +761,33 @@ export function MultitrackView({ store, out, onError, onInfo, active, registerSt
       onError(err instanceof Error ? err.message : `${file.name} could not be read as a MIDI file.`);
     }
   };
-  // OS files dropped on this view (the workstation leaves them to it): MIDI files become instrument tracks
+  // OS files dropped on this view (the workstation leaves them to it): MIDI files become instrument tracks;
+  // audio (and video) files join Files and land where they were dropped, like a file dragged from Files
   const onRootDrop = (e: React.DragEvent) => {
     const files = Array.from(e.dataTransfer.files);
     if (!files.length) return;
     e.preventDefault();
     const midi = files.filter(isMidiFile);
+    const audio = files.filter((f) => !isMidiFile(f));
     const inLanes = !!lanesRef.current && lanesRef.current.contains(e.target as Node);
-    for (const f of midi) void importMidi(f, inLanes ? Math.max(0, timeAt(e.clientX)) : null);
-    if (midi.length < files.length) onInfo('Audio files go into Files first: drop them on the Files list on the left, then drag them from there onto a track. MIDI files (.mid) can be dropped right here.');
+    const at = inLanes ? Math.max(0, timeAt(e.clientX)) : null;
+    for (const f of midi) void importMidi(f, at);
+    if (!audio.length) return;
+    if (!addFile) {
+      onInfo('Audio files go into Files first: drop them on the Files list on the left, then drag them from there onto a track.');
+      return;
+    }
+    const inArrange = !!arrangeRef.current && arrangeRef.current.contains(e.target as Node);
+    const overId = inArrange ? (trackAt(e.clientY)?.id ?? null) : null;
+    const free = e.altKey;
+    void (async () => {
+      const added: AudioFile[] = [];
+      for (const f of audio) {
+        const a = await addFile(f);
+        if (a) added.push(a);
+      }
+      if (added.length) placeFiles(added, at, overId, free);
+    })();
   };
 
   // Files asks before removing a file the arrangement uses …
@@ -941,19 +976,33 @@ export function MultitrackView({ store, out, onError, onInfo, active, registerSt
     e.stopPropagation();
     const f = fileOf(id);
     if (!f) return;
-    // it lands where it was dropped, snapped like a moved clip (Alt: exactly there)
-    const at = placeClip(s, timeAt(e.clientX), frames(f.data) / f.data.sampleRate, null, e.altKey).start;
-    // a file dropped on an instrument track (which plays notes) starts a new audio track instead
-    const track = over && !isInstrument(over) ? over : null;
-    if (!track) {
-      const t = newTrack(s.tracks.length);
-      const c: MtClip = { id: mtId('c'), fileId: f.id, start: at, offset: 0, length: frames(f.data) / f.data.sampleRate, gainDb: 0, fadeIn: 0, fadeOut: 0 };
-      commit({ ...s, tracks: [...s.tracks, { ...t, name: f.name.replace(/\.[^.]+$/, ''), clips: [c] }] });
-      setSel(c.id);
-      adoptTempo(f);
-      return;
-    }
-    addClip(track.id, f, at);
+    placeFiles([f], Math.max(0, timeAt(e.clientX)), over?.id ?? null, e.altKey);
+  };
+  /**
+   * Puts files on the arrangement at a time (null: the playhead), snapped like a moved clip (free: exactly
+   * there). The first goes on the track it was dropped on, unless that is an instrument track (which plays
+   * notes) or there is none; the others each get a new audio track below, starting at the same time.
+   */
+  const placeFiles = (files: AudioFile[], time: number | null, overId: string | null, free: boolean) => {
+    const before = sRef.current;
+    const wasEmpty = !before.tracks.some((t) => t.clips.length);
+    const t0 = time ?? (playing ? now() : playhead);
+    let cur = before;
+    let last = '';
+    files.forEach((f, k) => {
+      const len = frames(f.data) / f.data.sampleRate;
+      const start = Math.max(0, placeClip(cur, t0, len, null, free).start);
+      const c: MtClip = { id: mtId('c'), fileId: f.id, start, offset: 0, length: len, gainDb: 0, fadeIn: 0, fadeOut: 0 };
+      const over = k === 0 && overId ? cur.tracks.find((t) => t.id === overId && !isInstrument(t)) : undefined;
+      cur = over
+        ? mapTrack(cur, over.id, (t) => ({ ...t, clips: [...t.clips, c] }))
+        : { ...cur, tracks: [...cur.tracks, { ...newTrack(cur.tracks.length), name: f.name.replace(/\.[^.]+$/, ''), clips: [c] }] };
+      if (!over) revealNewTrack.current = true;
+      last = c.id;
+    });
+    commit(cur, before);
+    setSel(last);
+    if (wasEmpty) adoptTempo(files[0]);
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -1422,6 +1471,7 @@ export function MultitrackView({ store, out, onError, onInfo, active, registerSt
             running={playing || auditioning === editHit.c.id}
             auditioning={auditioning === editHit.c.id}
             onAudition={() => toggleAudition(editHit.c.id)}
+            onExport={() => exportClipMidi(editHit.t, editHit.c)}
             onBegin={beginEdit}
             onPreview={(notes, beats) => setS((cur) => withNotes(cur, editHit.c.id, notes, beats))}
             onEnd={endEdit}

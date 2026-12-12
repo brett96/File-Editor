@@ -105,7 +105,7 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
     primary: () => store.files.find((f) => f.primary) ?? null,
   }), [store]);
 
-  const addBlob = async (name: string, blob: Blob, primary = false) => {
+  const addBlob = async (name: string, blob: Blob, primary = false): Promise<AudioFile | null> => {
     setLoading(`Decoding ${name}…`);
     try {
       const data = await decodeNative(blob);
@@ -120,10 +120,12 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
       // a soundtrack taken from a video is saved as audio, never back over the video
       const fromVideo = blob.type.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|avi|ts|mts|ogv)$/i.test(name);
       const finalName = fromVideo ? `${name.replace(/\.[^.]+$/, '')}.wav` : name;
-      store.add(finalName, data, { markers, primary: primary && !fromVideo, activate: true, dirty: fromVideo, source: fromVideo ? undefined : blob });
+      const added = store.add(finalName, data, { markers, primary: primary && !fromVideo, activate: true, dirty: fromVideo, source: fromVideo ? undefined : blob });
       if (fromVideo && primary) onChangeRef.current();
+      return added;
     } catch (err) {
       onError(`${name}: ${err instanceof Error ? err.message : 'could not be decoded.'}`);
+      return null;
     } finally {
       setLoading(null);
     }
@@ -141,6 +143,9 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
   useEffect(() => {
     if (!active) stopFns.current.forEach((f) => f());
   }, [active]);
+
+  /** a file dropped from the desktop onto a view (a Multitrack track, a DJ deck): it joins Files, and the view places it */
+  const addDropped = (f: File) => addBlob(f.name, f);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const addFiles = async (list: FileList | File[]) => {
@@ -318,14 +323,14 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
           {visited.has('multitrack') && (
             <div className="ap-view-pane" hidden={view !== 'multitrack'}>
               <Suspense fallback={<div className="ap-empty"><span className="spinner" /> Loading the multitrack…</div>}>
-                <MultitrackView store={store} out={out} onError={onError} onInfo={onInfo} active={active && view === 'multitrack'} registerStop={registerStop} />
+                <MultitrackView store={store} out={out} onError={onError} onInfo={onInfo} active={active && view === 'multitrack'} registerStop={registerStop} addFile={addDropped} />
               </Suspense>
             </div>
           )}
           {visited.has('dj') && (
             <div className="ap-view-pane" hidden={view !== 'dj'}>
               <Suspense fallback={<div className="ap-empty"><span className="spinner" /> Loading the decks…</div>}>
-                <DjView store={store} out={out} onError={onError} onInfo={onInfo} active={active && view === 'dj'} registerStop={registerStop} showView={show} />
+                <DjView store={store} out={out} onError={onError} onInfo={onInfo} active={active && view === 'dj'} registerStop={registerStop} showView={show} addFile={addDropped} />
               </Suspense>
             </div>
           )}

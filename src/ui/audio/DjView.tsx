@@ -118,7 +118,7 @@ const MIX_FIXED: [number, number, number][] = [
   [462, 238, 204],
 ];
 
-export function DjView({ store, out, onError, onInfo, active, registerStop, showView }: {
+export function DjView({ store, out, onError, onInfo, active, registerStop, showView, addFile }: {
   store: AudioStore;
   out: AudioOut;
   onError: (msg: string) => void;
@@ -126,6 +126,8 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
   active: boolean;
   registerStop: (fn: () => void) => () => void;
   showView: (v: AudioView) => void;
+  /** adds a file dropped from the desktop to Files (null if it could not be decoded) */
+  addFile?: (f: File) => Promise<AudioFile | null>;
 }) {
   const version = useStore(store);
   const [mixer, setMixer] = useState<DjMixer | null>(null);
@@ -1002,6 +1004,12 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
   act.current = {
     load: (i, id) => void load(i, id),
     loadLibrary: (i, id) => void loadLibrary(i, id),
+    loadDropped: (i, file) => {
+      if (!addFile) return onInfo('Add the file to Files first (the Add button), then drag it onto the deck.');
+      void addFile(file).then((f) => {
+        if (f) void load(i, f.id);
+      });
+    },
     eject,
     playPause,
     cue,
@@ -1429,7 +1437,26 @@ export function DjView({ store, out, onError, onInfo, active, registerStop, show
   const nothingLoaded = shown.every((i) => !decks[i].fileId && !decks[i].loading);
 
   return (
-    <div className={cx('ap-dj', four && 'is-four', !drawerOpen && 'is-drawer-closed')} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={onKeyUp} onBlur={onBlur} data-file-drop>
+    <div
+      className={cx('ap-dj', four && 'is-four', !drawerOpen && 'is-drawer-closed')}
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
+      onBlur={onBlur}
+      data-file-drop
+      // desktop files dropped beside the decks (a deck or the library takes its own) join Files
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length || !addFile) return;
+        e.preventDefault();
+        const list = Array.from(e.dataTransfer.files);
+        void (async () => {
+          for (const f of list) await addFile(f);
+        })();
+      }}
+    >
       <div className="ap-dj-bar">
         <div className="ap-seg" role="group" aria-label="Number of decks">
           {([2, 4] as const).map((n) => (

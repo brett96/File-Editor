@@ -1758,7 +1758,7 @@ export const SECTIONS: GuideSection[] = [
         </p>
         <h3>Your first arrangement</h3>
         <Steps>
-          <li>Drag a file from <Ui>Files</Ui> onto a track, or onto the space below the last track for a new one. The first file sets the session tempo (<Ui>BPM</Ui>), so the numbered bars on the ruler match its beat.</li>
+          <li>Drag a file from <Ui>Files</Ui> (or straight from your desktop) onto a track, or onto the space below the last track for a new one; several files dropped at once each get a track. The first file sets the session tempo (<Ui>BPM</Ui>), so the numbered bars on the ruler match its beat.</li>
           <li>Press <K>Space</K> to play and stop. The white line is the <b>playhead</b>, where playback starts: click the ruler or an empty part of a track to move it.</li>
           <li>Drag a clip to move it in time, or up and down onto another track. Drag its left or right edge to trim it, and the small handles at its top corners to fade it in or out.</li>
           <li>Set each track's level and sound in the mixer under the tracks (see <Go to="audio-pro-mixer">the mixer</Go>).</li>
@@ -1843,6 +1843,7 @@ export const SECTIONS: GuideSection[] = [
             [<>Transpose</>, <><Ui>−Oct</Ui> <Ui>−1</Ui> <Ui>+1</Ui> <Ui>+Oct</Ui>, or <K>↑</K> / <K>↓</K> (<K>Shift</K>: an octave), move the selected notes, or all of them, up or down.</>],
             [<>Velocity</>, <>How hard a note is played, 1–127. The <Ui>Velocity</Ui> box sets the selected notes and new ones; drag a bar in the strip under the grid to change one note.</>],
             [<>Clip length</>, <>The lighter part of the ruler is what the clip plays. Notes drawn past the end make the clip longer; drag the clip's right edge on its track for more room.</>],
+            [<>Save .mid</>, <>Saves the notes the clip plays as a MIDI file at the session's tempo, to finish them in another music program (for example one that hosts plugins such as Serum or Vital).</>],
             [<>Scroll and zoom</>, <>Mouse wheel: up and down. <K>Shift</K> + wheel: left and right. <K>Ctrl</K> + wheel or the zoom buttons: zoom.</>],
           ]}
         />
@@ -1852,7 +1853,7 @@ export const SECTIONS: GuideSection[] = [
           <Ui>MIDI</Ui> in the toolbar (or dropping a <code>.mid</code> file on the tracks) brings in the parts of a song from another program or a MIDI
           download. Each part becomes an instrument track named after it, with the instrument guessed from the part (channel 10 gets the Drum kit).
           An empty session takes the file's tempo and time signature; otherwise the session keeps its tempo and the parts start at the drop point or
-          the playhead. One <Keys k="Ctrl+Z" /> undoes the whole import.
+          the playhead. Tempo changes in the file are followed, so every note plays when it should. One <Keys k="Ctrl+Z" /> undoes the whole import.
         </p>
         <h3>Automation: fades and sweeps drawn over time</h3>
         <Steps>
@@ -1885,13 +1886,13 @@ export const SECTIONS: GuideSection[] = [
         <h3>Plugins (VST)</h3>
         <p>
           Third-party plugins such as Serum or Vital can't be loaded: they are native programs that need a plugin host, which this app does not have.
-          To use one, export or record its sound in a program that hosts plugins and add the audio file here. The built-in instruments and the
+          To use one, save your notes with <Ui>.mid</Ui> in the piano roll, play them through the plugin in a program that hosts it, and add the audio it makes here. The built-in instruments and the
           wobble cover the classic dubstep sounds.
         </p>
         <h3>Good to know</h3>
         <ul>
           <li>Changing the BPM keeps note clips on their bars and beats; audio clips and automation points keep their place in seconds.</li>
-          <li>A MIDI file imports at its first tempo; later tempo changes in it are ignored.</li>
+          <li>A MIDI file that changes tempo keeps every note's timing, laid on a grid at its first tempo; the session itself has one tempo.</li>
           <li><Ui>Play clip</Ui> plays the bare instrument, without the track's mixer, automation or wobble; <K>Space</K> plays everything.</li>
           <li>Notes ring on past the end of their clip unless the clip has a fade-out.</li>
         </ul>
@@ -1959,7 +1960,7 @@ export const SECTIONS: GuideSection[] = [
           nothing needs scrolling. While one track plays you get the next one ready on another deck and blend into it, so the music never stops.
         </p>
         <Steps>
-          <li>Load a track on each deck: pick it in the deck's list, drag it from Files onto the deck, or open <Ui>Library</Ui> in the drawer and drag a track from there. Its beat grid, key and stems are worked out as it loads.</li>
+          <li>Load a track on each deck: pick it in the deck's list, drag it from Files (or from your desktop) onto the deck, or open <Ui>Library</Ui> in the drawer and drag a track from there. Its beat grid, key and stems are worked out as it loads.</li>
           <li>Play deck A with its ▶ button (or <K>Q</K>). Bring A's channel fader up and B's down (or slide the crossfader to <b>A</b>).</li>
           <li>On deck B press <Ui>Sync</Ui> (or <K>I</K>). Deck A is the <b>Master</b> (its crown is lit): B takes its tempo and stays on its beat, even when A's band speeds up or slows down.</li>
           <li>Start B on the beat: press its ▶ (or <K>P</K>). With <Ui>Quantize</Ui> on (it is, to start with) B waits for A's next beat and starts in time with it; its play button blinks while it waits.</li>

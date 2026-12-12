@@ -134,3 +134,57 @@ describe('reading MIDI files', () => {
     expect(guessInstrument('', null, 0, [{ pitch: 72 }])).toBe('lead');
   });
 });
+
+describe('tempo changes and writing', () => {
+  it('a tempo change keeps each note at the time it plays', async () => {
+    const { midiBeatClock } = await import('../src/core/audio/midi-file');
+    const ppq = 480;
+    // 120 BPM for 4 beats, then 60 BPM: beat 5 of the file is 4 s + 1 s = 5 s in, which is beat 10 at 120
+    const m = parseMidi(
+      file(
+        header(1, 2, ppq),
+        track(tempo(0, 120), tempo(ppq * 4, 60)),
+        track(name(0, 'Lead'), ev(ppq * 5, 0x90, 60, 100), ev(ppq, 0x80, 60, 0)),
+      ),
+    );
+    const clock = midiBeatClock(m);
+    expect(clock(ppq * 2)).toBeCloseTo(2, 9);
+    expect(clock(ppq * 4)).toBeCloseTo(4, 9);
+    expect(clock(ppq * 5)).toBeCloseTo(6, 9);
+    const [part] = midiParts(m);
+    expect(part.notes[0].start).toBeCloseTo(6, 9);
+    expect(part.notes[0].length).toBeCloseTo(2, 9);
+  });
+
+  it('one tempo: beats are ticks over ppq, as before', async () => {
+    const { midiBeatClock } = await import('../src/core/audio/midi-file');
+    const m = parseMidi(file(header(0, 1, 96), track(tempo(0, 140), ev(96, 0x90, 40, 90), ev(48, 0x80, 40, 0))));
+    expect(midiBeatClock(m)(96 * 3)).toBe(3);
+    expect(midiParts(m)[0].notes[0]).toMatchObject({ start: 1, length: 0.5 });
+  });
+
+  it('writeMidi round-trips through parseMidi', async () => {
+    const { writeMidi } = await import('../src/core/audio/midi-file');
+    const bytes = writeMidi(
+      [
+        { name: 'Wub bass', channel: 0, program: 38, notes: [{ pitch: 36, start: 0, length: 1, velocity: 100 }, { pitch: 36, start: 1, length: 0.5, velocity: 80 }, { pitch: 43, start: 2.25, length: 0.25, velocity: 127 }] },
+        { name: 'Drums', channel: 9, notes: [{ pitch: 36, start: 0, length: 0.25, velocity: 110 }, { pitch: 38, start: 1, length: 0.25, velocity: 90 }] },
+      ],
+      140,
+      3,
+    );
+    const m = parseMidi(bytes);
+    expect(midiTempo(m)).toBe(140);
+    expect(m.timeSignature).toEqual({ num: 3, den: 4 });
+    const parts = midiParts(m);
+    expect(parts.map((p) => p.name)).toEqual(['Wub bass', 'Drums']);
+    expect(parts[0].program).toBe(38);
+    expect(parts[0].notes).toEqual([
+      { pitch: 36, start: 0, length: 1, velocity: 100 },
+      { pitch: 36, start: 1, length: 0.5, velocity: 80 },
+      { pitch: 43, start: 2.25, length: 0.25, velocity: 127 },
+    ]);
+    expect(parts[1].channel).toBe(9);
+    expect(parts[1].instrument).toBe('drums');
+  });
+});

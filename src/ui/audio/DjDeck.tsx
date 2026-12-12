@@ -20,6 +20,8 @@ import type { KeyResult } from '../../core/audio/analysis';
 export interface DeckActions {
   load(i: number, fileId: string): void;
   loadLibrary(i: number, trackId: string): void;
+  /** a sound file dropped from the desktop: it joins Files and loads here */
+  loadDropped(i: number, file: File): void;
   eject(i: number): void;
   playPause(i: number): void;
   cue(i: number, exact: boolean): void;
@@ -141,11 +143,18 @@ export function DjDeck({ i, d, store, sr, qRes, leader, leaderKey, compact, temp
       aria-label={`Deck ${L}`}
       onDragOver={(e) => {
         const t = e.dataTransfer.types;
-        if (t.includes('application/x-audio-pro-file') || t.includes('application/x-audio-pro-library')) e.preventDefault();
+        if (t.includes('application/x-audio-pro-file') || t.includes('application/x-audio-pro-library') || t.includes('Files')) e.preventDefault();
       }}
       onDrop={(e) => {
         const lib = e.dataTransfer.getData('application/x-audio-pro-library');
         const id = e.dataTransfer.getData('application/x-audio-pro-file');
+        const file = e.dataTransfer.files[0];
+        if (!lib && !id && file) {
+          e.preventDefault();
+          e.stopPropagation();
+          act.loadDropped(i, file);
+          return;
+        }
         if (!lib && !id) return;
         e.preventDefault();
         e.stopPropagation();
@@ -162,7 +171,7 @@ export function DjDeck({ i, d, store, sr, qRes, leader, leaderKey, compact, temp
               value={d.fileId ?? ''}
               onChange={(e) => e.target.value && act.load(i, e.target.value)}
               aria-label={`Load a track on deck ${L}`}
-              title={`Pick a track from Files to put on deck ${L} (or drag one here from Files or the Library). Its beat grid, key and stems are worked out as it loads.`}
+              title={`Pick a track from Files to put on deck ${L} (or drag one here from Files, the Library or your desktop). Its beat grid, key and stems are worked out as it loads.`}
             >
               <option value="">{d.loading ? 'Loading…' : store.files.length ? 'Load a track (or drag one here)' : 'Add files or open the Library'}</option>
               {store.files.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
