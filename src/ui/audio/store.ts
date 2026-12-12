@@ -13,6 +13,7 @@ import { EditHistory, frames } from '../../core/audio/edit';
 import { peakPyramid, type KeyResult, type PeakLevel, type TempoResult } from '../../core/audio/analysis';
 import type { Marker } from '../../core/audio/wav';
 import type { BeatPattern } from '../../core/audio/beats';
+import type { BeatGrid } from '../../core/audio/beatgrid';
 
 /** A DJ sample pad: a library sound and its settings (rendered in the decks' tempo and key). */
 export interface PadSlot {
@@ -39,6 +40,14 @@ export interface AudioFile {
   dirty: boolean;
   /** made in Sounds and not edited since (it can be made again): removed without asking */
   generated?: boolean;
+  /** the encoded file it was decoded from (the DJ track library keeps a copy of it) */
+  source?: Blob;
+  /** its entry in the DJ track library, once it has one */
+  libraryId?: string;
+  /** the beats the analysis found (null: none; undefined: not looked for yet) */
+  beats?: BeatGrid | null;
+  /** the beat grid as the DJ corrected it (it wins over `beats`) */
+  grid?: BeatGrid;
 }
 
 let idSeq = 1;
@@ -80,7 +89,7 @@ export class AudioStore {
     return this.files.find((f) => f.id === id) ?? null;
   }
 
-  add(name: string, data: AudioData, opts: { markers?: Marker[]; primary?: boolean; activate?: boolean; dirty?: boolean } = {}): AudioFile {
+  add(name: string, data: AudioData, opts: { markers?: Marker[]; primary?: boolean; activate?: boolean; dirty?: boolean; source?: Blob; libraryId?: string } = {}): AudioFile {
     const f: AudioFile = {
       id: `f${idSeq++}`,
       name: this.uniqueName(name),
@@ -90,6 +99,8 @@ export class AudioStore {
       rev: 1,
       primary: opts.primary,
       dirty: opts.dirty ?? false,
+      source: opts.source,
+      libraryId: opts.libraryId,
     };
     this.files.push(f);
     if (opts.activate || !this.activeId) this.activeId = f.id;
@@ -137,7 +148,12 @@ export class AudioStore {
     f.markers = f.markers.filter((m) => m.frame <= n);
     f.data = data;
     f.rev++;
-    // tempo / key may no longer hold for the edited audio
+    // tempo / key may no longer hold for the edited audio; the beats certainly do not, and it is
+    // no longer the file it was decoded from (its library entry describes the original)
+    f.beats = undefined;
+    f.grid = undefined;
+    f.source = undefined;
+    f.libraryId = undefined;
     if (markDirty) {
       f.dirty = true;
       // edited, a sound from Sounds is work that cannot simply be made again

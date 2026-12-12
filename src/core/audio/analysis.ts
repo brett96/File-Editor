@@ -8,7 +8,7 @@ import { fft, frames, integratedLoudness, type AudioData } from '../studio/dsp';
 const dbOf = (v: number) => (v > 0 ? 20 * Math.log10(v) : -Infinity);
 
 /** Mono at about 11 kHz (averaging decimation): plenty for onsets and pitch classes. */
-function monoDecimated(a: AudioData): { data: Float32Array; rate: number } {
+export function monoDecimated(a: AudioData): { data: Float32Array; rate: number } {
   const n = frames(a);
   const factor = Math.max(1, Math.round(a.sampleRate / 11025));
   const len = Math.floor(n / factor);

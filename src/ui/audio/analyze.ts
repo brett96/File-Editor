@@ -1,5 +1,6 @@
 /** Main-thread side of the analysis worker (one worker, requests queued by id). */
 import type { KeyResult, LevelStats, TempoResult } from '../../core/audio/analysis';
+import type { BeatGrid } from '../../core/audio/beatgrid';
 import type { AudioData } from '../../core/studio/dsp';
 import type { AnalysisRequest } from './analysis-worker';
 
@@ -8,6 +9,8 @@ export interface AnalysisResult {
   key?: KeyResult | null;
   levels?: LevelStats;
   bands?: { data: Float32Array; buckets: number; bucketSec: number };
+  /** every beat (null: no steady beat found) */
+  beats?: BeatGrid | null;
 }
 
 let worker: Worker | null = null;

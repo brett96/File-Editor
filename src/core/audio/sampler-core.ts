@@ -11,7 +11,10 @@
  * new tempo replaces it (a short cross-fade, in phase, so the swap is seamless).
  *
  * One-shots play from their start: at once, or (tempo-tied ones such as a riser) on the next
- * beat, read at the clock's speed so a riser started on a beat still ends on the drop.
+ * beat, read at the clock's speed so a riser started on a beat still ends on the drop. They play
+ * while the pad is held (like a gate): a sound with a sustain part (an air horn, a siren) loops
+ * it for as long as the pad is down and plays its tail when let go; any other is faded out on
+ * release.
  */
 
 export interface SamplerSound {
@@ -23,6 +26,10 @@ export interface SamplerSound {
   loop: boolean;
   /** its length in beats when it is tied to the tempo; 0 = it plays at its own speed */
   beats: number;
+  /** a one-shot that lasts while held: frames [start, end) of the sound loop until release */
+  sustain?: { start: number; end: number } | null;
+  /** a one-shot that plays to its end even when let go */
+  latch?: boolean;
 }
 
 export interface ClockSync {
@@ -59,6 +66,12 @@ interface Voice {
   /** 1 = sounding, 0 = fading out (then removed) */
   target: number;
   done: boolean;
+  /** a one-shot whose pad is still down */
+  held: boolean;
+  /** let go before its end: a slightly longer fade than a cut */
+  fadeSlow?: boolean;
+  /** let go before it was first heard (waiting for the beat): frames it still plays once it starts */
+  releaseIn?: number;
 }
 
 export const PAD_SLOTS = 8;
@@ -111,6 +124,8 @@ export class SamplerCore {
   private fadeInNext = false;
   private readonly up: number;
   private readonly down: number;
+  /** the fade of a one-shot let go before its end */
+  private readonly release_: number;
   private readonly xfStep: number;
   private l = 0;
   private r = 0;
@@ -118,6 +133,7 @@ export class SamplerCore {
   constructor(readonly sampleRate: number) {
     this.up = 1 / (0.002 * sampleRate);
     this.down = 1 / (0.012 * sampleRate);
+    this.release_ = 1 / (0.04 * sampleRate);
     this.xfStep = 1 / (0.03 * sampleRate);
   }
 
@@ -144,7 +160,7 @@ export class SamplerCore {
   }
 
   private voice(slot: number, s: SamplerSound, from: number): Voice {
-    return { slot, s, old: null, xf: 1, pos: 0, oldPos: 0, from, gain: 0, target: 1, done: false };
+    return { slot, s, old: null, xf: 1, pos: 0, oldPos: 0, from, gain: 0, target: 1, done: false, held: !s.loop };
   }
 
   private swap(v: Voice, s: SamplerSound) {
@@ -203,6 +219,38 @@ export class SamplerCore {
     }
     if (on) on.target = 0; // the previous hit is cut (a quick fade)
     this.voices.push(this.voice(slot, s, quantize && s.beats > 0 ? this.nextBeat() : this.beat));
+  }
+
+  /**
+   * A pad let go: a one-shot with a sustain part leaves its loop and plays its tail; any other
+   * one-shot fades out (unless it latches). Loops ignore it (a press starts, the next one stops).
+   */
+  release(slot: number) {
+    for (const v of this.voices) {
+      if (v.slot !== slot || !v.held || v.releaseIn) continue;
+      // a tap shorter than the wait for the beat still sounds, briefly, when the beat comes
+      if (v.gain === 0 && v.target > 0) v.releaseIn = Math.round(0.15 * this.sampleRate);
+      else this.letGo(v);
+    }
+  }
+
+  private letGo(v: Voice) {
+    v.held = false;
+    v.releaseIn = 0;
+    if (v.s.latch) return;
+    const sus = v.s.sustain;
+    if (sus && !mapped(v.s)) {
+      // straight on to the tail (cross-faded from wherever it is), so a tap is a short blast
+      if (v.pos < sus.end && v.s.L.length > sus.end) {
+        v.old = v.s;
+        v.oldPos = v.pos;
+        v.pos = sus.end;
+        v.xf = 0;
+      }
+      return;
+    }
+    v.target = 0;
+    v.fadeSlow = true;
   }
 
   stopPads() {
@@ -277,7 +325,7 @@ export class SamplerCore {
         }
         const b = this.beat + i * dB;
         if (b < v.from) continue;
-        v.gain = v.gain < v.target ? Math.min(v.target, v.gain + this.up) : Math.max(v.target, v.gain - this.down);
+        v.gain = v.gain < v.target ? Math.min(v.target, v.gain + this.up) : Math.max(v.target, v.gain - (v.fadeSlow ? this.release_ : this.down));
         let g = v.gain;
         if (onClock && jumping) g *= 1 - i / n;
         else if (onClock && fadingIn) g *= i / n;
@@ -294,9 +342,13 @@ export class SamplerCore {
         }
         L[i] += l * g;
         R[i] += r * g;
+        if (v.releaseIn && --v.releaseIn === 0) this.letGo(v);
         if (!onClock) {
           v.pos += this.step(v.s);
           const len = v.s.L.length;
+          // held: round the sustain part again
+          const sus = v.s.sustain;
+          if (v.held && sus && v.pos >= sus.end && sus.end - sus.start > 32) v.pos -= sus.end - sus.start;
           if (v.pos >= len) {
             if (v.s.loop) v.pos -= len;
             else {

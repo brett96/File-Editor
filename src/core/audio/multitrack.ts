@@ -1,28 +1,59 @@
 /**
- * Audio Pro multitrack: a session of tracks holding clips (regions of the session's files),
- * and the Web Audio graph that plays it live and renders it offline — the same function
- * builds both, so the bounce sounds like the playback.
+ * Audio Pro multitrack: a session of tracks holding clips (regions of the session's files, or
+ * notes played by a built-in instrument), and the Web Audio graph that plays it live and renders
+ * it offline — the same function builds both, so the bounce sounds like the playback.
  *
  *   clip   buffer source → clip gain (gain × fade in / out)
- *   track  → trim → low cut → 3-band EQ → one-knob compressor → pan → fader → meter
- *          → post-fader sends to the reverb and delay buses
+ *   track  → trim → low cut → low-pass → 3-band EQ → [wobble] → one-knob compressor
+ *          → automation gain → pan → fader → meter → post-fader sends to the reverb and delay buses
  *   master → fader → limiter (playback: a fast compressor; bounce: the look-ahead limiter)
+ *
+ * Automation lanes move the automation gain, the pan, the low cut (high-pass) and low-pass
+ * cutoffs and the wobble's depth as AudioParam automation scheduled from where playback starts,
+ * and set the speed of the wobble's LFO, which plays as a beat-locked control signal.
  */
 import { limit, frames, type AudioData } from '../studio/dsp';
 import { roomImpulse } from './effects';
+import type { LfoShape } from './synth';
+import { applyEvents, gainToVol, hzToV, rateToV, reschedule, scheduleEvents, wobbleLfo, type AutoLane, type AutoParam, type AutoPoint, type WobbleRate } from './automation';
+import { defaultInstrument, instrumentDef, type InstrumentId, type InstrumentSettings, type MtNote } from './notes';
 
 export interface MtClip {
   id: string;
+  /** the file it plays ('' for a note clip) */
   fileId: string;
   /** timeline position, seconds */
   start: number;
-  /** where in the file the clip starts, seconds */
+  /** where in the file (or a note clip's content) the clip starts, seconds */
   offset: number;
   /** seconds */
   length: number;
   gainDb: number;
   fadeIn: number;
   fadeOut: number;
+  /**
+   * A note clip (instrument tracks): its notes, in beats from the start of its content. Its
+   * track's instrument renders the notes inside its region (`offset` … `offset + length`), and
+   * their release rings on past the clip's end.
+   */
+  notes?: MtNote[];
+}
+
+export type MtTrackKind = 'audio' | 'instrument';
+
+/** The wobble insert: a resonant low-pass whose cutoff an LFO, locked to the tempo, opens and closes. */
+export interface MtWobble {
+  on: boolean;
+  rate: WobbleRate;
+  shape: LfoShape;
+  /** 0 … 1: how far the filter opens on each wub (up to seven octaves above the cutoff) */
+  depth: number;
+  /** Hz: where the filter sits when the LFO is at its lowest */
+  cutoff: number;
+  /** 0 … 1 */
+  resonance: number;
+  /** 0 … 1: saturation after the filter */
+  drive: number;
 }
 
 export interface MtTrack {
@@ -45,6 +76,17 @@ export interface MtTrack {
   reverb: number;
   delay: number;
   clips: MtClip[];
+  // Everything below came later and is optional, so sessions saved before still load as they were.
+  /** absent: an audio track */
+  kind?: MtTrackKind;
+  /** instrument tracks: what plays their note clips */
+  instrument?: InstrumentSettings;
+  /** automation lanes (one per parameter) */
+  lanes?: AutoLane[];
+  /** its lanes are shown under it */
+  showLanes?: boolean;
+  /** absent: off */
+  wobble?: MtWobble;
 }
 
 export interface MtSession {
@@ -92,11 +134,83 @@ export function newTrack(index: number, name = `Track ${index + 1}`): MtTrack {
   };
 }
 
+/** A track whose note clips a built-in instrument plays. */
+export function newInstrumentTrack(index: number, id: InstrumentId, name = instrumentDef(id).name): MtTrack {
+  return { ...newTrack(index, name), kind: 'instrument', instrument: defaultInstrument(id) };
+}
+
 export function newSession(): MtSession {
   return { tracks: [0, 1, 2, 3].map((i) => newTrack(i)), bpm: 120, beatsPerBar: 4, masterDb: 0, limiter: true, reverbDecay: 2.2, delayBeats: 0.75, delayFeedback: 35, snap: true, grid: 1 };
 }
 
 export const clipEnd = (c: MtClip) => c.start + c.length;
+export const isInstrument = (t: MtTrack) => t.kind === 'instrument';
+
+/** A note clip `beats` long (at the session tempo) starting at `start` seconds. */
+export function newNoteClip(start: number, beats: number, bpm: number, notes: MtNote[] = []): MtClip {
+  return { id: mtId('c'), fileId: '', start: Math.max(0, start), offset: 0, length: (beats * 60) / bpm, gainDb: 0, fadeIn: 0, fadeOut: 0, notes };
+}
+
+/** The key of the audio a clip plays in the buffers map: its file, or (a note clip) its rendered notes. */
+export const clipSource = (c: MtClip) => (c.notes ? `notes:${c.id}` : c.fileId);
+
+/** The beats of a note clip's content that it plays. */
+export function clipBeats(c: MtClip, bpm: number): { from: number; to: number } {
+  const k = bpm / 60;
+  return { from: c.offset * k, to: (c.offset + c.length) * k };
+}
+
+/**
+ * The session at another tempo. Note clips keep their bars and beats (their notes are written in
+ * beats, so they stretch with the tempo); clips of files keep their time, like the audio in them.
+ */
+export function withBpm(s: MtSession, bpm: number): MtSession {
+  if (!(bpm > 0) || bpm === s.bpm) return s;
+  const k = s.bpm / bpm;
+  const has = s.tracks.some((t) => t.clips.some((c) => c.notes));
+  if (!has) return { ...s, bpm };
+  return {
+    ...s,
+    bpm,
+    tracks: s.tracks.map((t) => (t.clips.some((c) => c.notes) ? { ...t, clips: t.clips.map((c) => (c.notes ? { ...c, start: c.start * k, offset: c.offset * k, length: c.length * k, fadeIn: c.fadeIn * k, fadeOut: c.fadeOut * k } : c)) } : t)),
+  };
+}
+
+// ── automation and wobble ──
+
+export const lanesOf = (t: MtTrack): AutoLane[] => t.lanes ?? [];
+export const laneOf = (t: MtTrack, p: AutoParam): AutoLane | null => lanesOf(t).find((l) => l.param === p) ?? null;
+
+/** The parameters a lane with points drives (their knobs step aside). */
+export function automated(t: MtTrack): Set<AutoParam> {
+  return new Set(lanesOf(t).filter((l) => l.points.length).map((l) => l.param));
+}
+
+export const DEFAULT_WOBBLE: MtWobble = { on: false, rate: '1/4', shape: 'sine', depth: 0.6, cutoff: 90, resonance: 0.45, drive: 0.2 };
+export const wobbleOf = (t: MtTrack): MtWobble => ({ ...DEFAULT_WOBBLE, ...t.wobble });
+
+/** Where a lane sits with no points: the track's own setting (for volume, the fader's level). */
+export function laneRest(t: MtTrack, p: AutoParam): number {
+  switch (p) {
+    case 'volume':
+      return gainToVol(1);
+    case 'pan':
+      return (t.pan + 1) / 2;
+    case 'lowpass':
+      return 1;
+    case 'highpass':
+      return t.lowCut > 21 ? hzToV(t.lowCut) : 0;
+    case 'wobbleRate':
+      return rateToV(wobbleOf(t).rate);
+    case 'wobbleDepth':
+      return wobbleOf(t).depth;
+  }
+}
+
+/** how far the wobble's depth can open the filter: seven octaves, in cents (the filter's detune) */
+export const WOB_CENTS = 8400;
+/** the wobble LFO's control signal: a few thousand samples a second are plenty for a 30 Hz LFO */
+const LFO_SR = 3000;
 
 /** Seconds per grid step. */
 export function gridStep(s: Pick<MtSession, 'bpm' | 'beatsPerBar' | 'grid'>): number {
@@ -154,6 +268,92 @@ export function splitClip(t: MtTrack, clipId: string, at: number): MtTrack {
   return { ...t, clips: t.clips.flatMap((x) => (x.id === clipId ? [left, right] : [x])) };
 }
 
+// ── loading saved sessions ──
+
+const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+const AUTO_IDS: AutoParam[] = ['volume', 'pan', 'lowpass', 'highpass', 'wobbleRate', 'wobbleDepth'];
+
+/**
+ * A session read back from storage, whatever version wrote it: sessions from before instrument
+ * tracks, automation and the wobble load as audio tracks without them, and damaged or unknown
+ * values fall back to defaults instead of breaking playback.
+ */
+export function loadSession(raw: unknown): MtSession {
+  const base = newSession();
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Record<string, unknown>;
+  const grid = ['bar', 1, 0.5, 0.25, 0.125, 0.0625].includes(r.grid as MtGrid) ? (r.grid as MtGrid) : base.grid;
+  const tracks = Array.isArray(r.tracks) ? r.tracks.filter((t) => t && typeof t === 'object').map((t, i) => loadTrack(t as Record<string, unknown>, i)) : base.tracks;
+  return {
+    tracks,
+    bpm: Math.max(30, Math.min(300, num(r.bpm, base.bpm))),
+    beatsPerBar: Math.max(1, Math.min(16, Math.round(num(r.beatsPerBar, base.beatsPerBar)))),
+    masterDb: num(r.masterDb, base.masterDb),
+    limiter: bool(r.limiter, base.limiter),
+    reverbDecay: num(r.reverbDecay, base.reverbDecay),
+    delayBeats: num(r.delayBeats, base.delayBeats),
+    delayFeedback: num(r.delayFeedback, base.delayFeedback),
+    snap: bool(r.snap, base.snap),
+    grid,
+  };
+}
+
+function loadTrack(r: Record<string, unknown>, i: number): MtTrack {
+  const d = newTrack(i);
+  const t: MtTrack = {
+    id: typeof r.id === 'string' && r.id ? r.id : d.id,
+    name: typeof r.name === 'string' ? r.name : d.name,
+    color: typeof r.color === 'string' ? r.color : d.color,
+    volumeDb: num(r.volumeDb, 0),
+    pan: Math.max(-1, Math.min(1, num(r.pan, 0))),
+    mute: bool(r.mute, false),
+    solo: bool(r.solo, false),
+    trimDb: num(r.trimDb, 0),
+    lowCut: num(r.lowCut, 0),
+    eqLow: num(r.eqLow, 0),
+    eqMid: num(r.eqMid, 0),
+    eqHigh: num(r.eqHigh, 0),
+    comp: num(r.comp, 0),
+    reverb: num(r.reverb, 0),
+    delay: num(r.delay, 0),
+    clips: Array.isArray(r.clips) ? r.clips.filter((c) => c && typeof c === 'object').map((c) => loadClip(c as Record<string, unknown>)) : [],
+  };
+  if (r.kind === 'instrument') {
+    t.kind = 'instrument';
+    const inst = r.instrument as InstrumentSettings | undefined;
+    t.instrument = inst && typeof inst.id === 'string' ? { id: instrumentDef(inst.id).id, values: inst.values && typeof inst.values === 'object' ? { ...inst.values } : {} } : defaultInstrument('wub');
+  }
+  if (Array.isArray(r.lanes)) {
+    const lanes = (r.lanes as AutoLane[]).filter((l) => l && AUTO_IDS.includes(l.param) && Array.isArray(l.points));
+    t.lanes = lanes.map((l) => ({
+      id: typeof l.id === 'string' ? l.id : mtId('a'),
+      param: l.param,
+      points: l.points.filter((p: AutoPoint) => p && Number.isFinite(p.t) && Number.isFinite(p.v)).map((p) => ({ t: Math.max(0, p.t), v: Math.max(0, Math.min(1, p.v)) })).sort((a, b) => a.t - b.t),
+    }));
+  }
+  if (typeof r.showLanes === 'boolean') t.showLanes = r.showLanes;
+  if (r.wobble && typeof r.wobble === 'object') t.wobble = { ...DEFAULT_WOBBLE, ...(r.wobble as Partial<MtWobble>) };
+  return t;
+}
+
+function loadClip(r: Record<string, unknown>): MtClip {
+  const c: MtClip = {
+    id: typeof r.id === 'string' && r.id ? r.id : mtId('c'),
+    fileId: typeof r.fileId === 'string' ? r.fileId : '',
+    start: Math.max(0, num(r.start, 0)),
+    offset: Math.max(0, num(r.offset, 0)),
+    length: Math.max(0.001, num(r.length, 1)),
+    gainDb: num(r.gainDb, 0),
+    fadeIn: Math.max(0, num(r.fadeIn, 0)),
+    fadeOut: Math.max(0, num(r.fadeOut, 0)),
+  };
+  if (Array.isArray(r.notes)) c.notes = (r.notes as MtNote[]).filter((n) => n && Number.isFinite(n.pitch) && Number.isFinite(n.start) && Number.isFinite(n.length) && n.length > 0).map((n) => ({ pitch: n.pitch, start: n.start, length: n.length, velocity: num(n.velocity, 100) }));
+  return c;
+}
+
+// ── the graph ──
+
 const dbToGain = (db: number) => Math.pow(10, db / 20);
 
 export interface MixGraph {
@@ -161,8 +361,18 @@ export interface MixGraph {
   /** per track id, post-fader */
   meters: Map<string, AnalyserNode>;
   master: AnalyserNode;
-  /** live changes without rebuilding (fader, pan, mute while playing) */
+  /** live changes without rebuilding (fader, pan, mute, automation edits, wobble settings while playing) */
   update(s: MtSession): void;
+}
+
+interface WobbleNodes {
+  filter: BiquadFilterNode;
+  shaper: WaveShaperNode;
+  /** LFO (0 … 1) × depth in cents → the filter's detune */
+  depth: GainNode;
+  lfo: AudioBufferSourceNode | null;
+  lfoKey: string;
+  drive: number;
 }
 
 interface TrackNodes {
@@ -171,17 +381,42 @@ interface TrackNodes {
   mid: BiquadFilterNode;
   high: BiquadFilterNode;
   cut: BiquadFilterNode;
+  lp: BiquadFilterNode;
   comp: DynamicsCompressorNode;
   makeup: GainNode;
+  /** the volume lane (on top of the fader, so mute, solo and the fader keep working) */
+  vol: GainNode;
   pan: StereoPannerNode;
   fader: GainNode;
   rev: GainNode;
   dly: GainNode;
+  wob: WobbleNodes | null;
+  /** what each automated param was last scheduled from ('' = not automated) */
+  auto: Map<AutoParam, string>;
 }
 
-function setTrack(n: TrackNodes, t: MtTrack, audible: boolean) {
+/** the params a lane schedules directly (the wobble rate plays through the LFO instead) */
+const SCHEDULED: AutoParam[] = ['volume', 'pan', 'lowpass', 'highpass', 'wobbleDepth'];
+
+const curves = new Map<number, Float32Array<ArrayBuffer>>();
+/** Saturation for the wobble's drive: tanh, scaled so quiet parts get a little louder and peaks a little quieter. */
+function driveCurve(drive: number): Float32Array<ArrayBuffer> | null {
+  const k = Math.round(Math.max(0, Math.min(1, drive)) * 100) / 100;
+  if (k < 0.01) return null;
+  let c = curves.get(k);
+  if (!c) {
+    const amt = 1 + k * 7;
+    c = new Float32Array(1024);
+    for (let i = 0; i < c.length; i++) c[i] = Math.tanh(((i / (c.length - 1)) * 2 - 1) * amt) / Math.sqrt(amt);
+    curves.set(k, c);
+  }
+  return c;
+}
+
+function setTrack(n: TrackNodes, t: MtTrack, audible: boolean, auto: Set<AutoParam>) {
   n.trim.gain.value = dbToGain(t.trimDb);
-  n.cut.frequency.value = Math.max(10, t.lowCut);
+  // a param a lane drives is left to its automation: setting .value would cut into the scheduled curve
+  if (!auto.has('highpass')) n.cut.frequency.value = Math.max(10, t.lowCut);
   n.low.gain.value = t.eqLow;
   n.mid.gain.value = t.eqMid;
   n.high.gain.value = t.eqHigh;
@@ -189,13 +424,45 @@ function setTrack(n: TrackNodes, t: MtTrack, audible: boolean) {
   n.comp.threshold.value = -k * 36;
   n.comp.ratio.value = 1 + k * 7;
   n.makeup.gain.value = dbToGain(k * 10);
-  n.pan.pan.value = t.pan;
+  if (!auto.has('pan')) n.pan.pan.value = t.pan;
   n.fader.gain.value = audible ? dbToGain(t.volumeDb) : 0;
   n.rev.gain.value = t.reverb;
   n.dly.gain.value = t.delay;
+  if (n.wob) {
+    const w = wobbleOf(t);
+    n.wob.filter.frequency.value = Math.max(20, w.cutoff);
+    n.wob.filter.Q.value = w.resonance * 15;
+    if (!auto.has('wobbleDepth')) n.wob.depth.gain.value = w.depth * WOB_CENTS;
+    if (n.wob.drive !== w.drive) {
+      n.wob.shaper.curve = driveCurve(w.drive);
+      n.wob.drive = w.drive;
+    }
+  }
 }
 
 const audibleOf = (s: MtSession, t: MtTrack) => !t.mute && (!s.tracks.some((x) => x.solo) || t.solo);
+
+/** what changes the wobble's LFO signal (speed, shape, its lane, the tempo) */
+const lfoKey = (t: MtTrack, bpm: number) => {
+  const w = wobbleOf(t);
+  return JSON.stringify([w.rate, w.shape, bpm, laneOf(t, 'wobbleRate')?.points ?? []]);
+};
+
+/** A mono control-signal buffer at a low sample rate (falling back to higher ones where a low one is refused). */
+function controlBuffer(ctx: BaseAudioContext, make: (sr: number) => Float32Array): AudioBuffer {
+  let err: unknown = null;
+  for (const sr of [LFO_SR, 8000, ctx.sampleRate]) {
+    try {
+      const data = make(sr);
+      const b = ctx.createBuffer(1, data.length, sr);
+      b.getChannelData(0).set(data);
+      return b;
+    } catch (e) {
+      err = e;
+    }
+  }
+  throw err instanceof Error ? err : new Error('The wobble could not be made.');
+}
 
 /**
  * Builds the session's graph into `dest`, starting playback of timeline time `from` at context
@@ -203,6 +470,7 @@ const audibleOf = (s: MtSession, t: MtTrack) => !t.mute && (!s.tracks.some((x) =
  */
 export function buildMultitrack(ctx: BaseAudioContext, s: MtSession, buffers: Map<string, AudioBuffer>, from: number, when: number, dest: AudioNode, liveLimiter: boolean): MixGraph {
   const sources: AudioBufferSourceNode[] = [];
+  const lfos: AudioBufferSourceNode[] = [];
   const meters = new Map<string, AnalyserNode>();
   const masterFader = ctx.createGain();
   masterFader.gain.value = dbToGain(s.masterDb);
@@ -236,22 +504,81 @@ export function buildMultitrack(ctx: BaseAudioContext, s: MtSession, buffers: Ma
   d.connect(tone).connect(fb).connect(d);
   d.connect(masterFader);
 
+  /** the wobble's LFO for a track, from timeline time `tl` at context time `at`, until a few seconds past the session's end */
+  const startLfo = (t: MtTrack, cur: MtSession, w: WobbleNodes, at: number, tl: number) => {
+    const ws = wobbleOf(t);
+    const lane = laneOf(t, 'wobbleRate');
+    const seconds = Math.max(1, sessionDuration(cur) - tl + 4);
+    const buf = controlBuffer(ctx, (sr) => wobbleLfo({ bpm: cur.bpm, shape: ws.shape, rate: ws.rate, lane: lane && lane.points.length ? lane.points : null, from: tl, seconds, sr }));
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(w.depth);
+    src.start(at);
+    lfos.push(src);
+    w.lfo = src;
+    w.lfoKey = lfoKey(t, cur.bpm);
+  };
+  const paramOf = (n: TrackNodes, p: AutoParam): AudioParam | null => {
+    switch (p) {
+      case 'volume':
+        return n.vol.gain;
+      case 'pan':
+        return n.pan.pan;
+      case 'lowpass':
+        return n.lp.frequency;
+      case 'highpass':
+        return n.cut.frequency;
+      case 'wobbleDepth':
+        return n.wob?.depth.gain ?? null;
+      default:
+        return null;
+    }
+  };
+  /** a param's value with no lane: the track's setting (the low-pass wide open at Nyquist, where it passes everything unchanged) */
+  const restOf = (t: MtTrack, p: AutoParam): number => {
+    switch (p) {
+      case 'volume':
+        return 1;
+      case 'pan':
+        return t.pan;
+      case 'lowpass':
+        return ctx.sampleRate / 2;
+      case 'highpass':
+        return Math.max(10, t.lowCut);
+      default:
+        return wobbleOf(t).depth * WOB_CENTS;
+    }
+  };
+  const mapOf = (p: AutoParam) => (p === 'wobbleDepth' ? (v: number) => v * WOB_CENTS : undefined);
+  const pointsKey = (t: MtTrack, p: AutoParam) => {
+    const lane = laneOf(t, p);
+    return lane && lane.points.length ? JSON.stringify(lane.points) : '';
+  };
+
   const nodes = new Map<string, TrackNodes>();
   for (const t of s.tracks) {
+    const w = wobbleOf(t);
     const n: TrackNodes = {
       trim: ctx.createGain(),
       cut: ctx.createBiquadFilter(),
+      lp: ctx.createBiquadFilter(),
       low: ctx.createBiquadFilter(),
       mid: ctx.createBiquadFilter(),
       high: ctx.createBiquadFilter(),
       comp: ctx.createDynamicsCompressor(),
       makeup: ctx.createGain(),
+      vol: ctx.createGain(),
       pan: ctx.createStereoPanner(),
       fader: ctx.createGain(),
       rev: ctx.createGain(),
       dly: ctx.createGain(),
+      wob: w.on ? { filter: ctx.createBiquadFilter(), shaper: ctx.createWaveShaper(), depth: ctx.createGain(), lfo: null, lfoKey: '', drive: -1 } : null,
+      auto: new Map(),
     };
     n.cut.type = 'highpass';
+    n.lp.type = 'lowpass';
+    n.lp.frequency.value = ctx.sampleRate / 2;
+    n.lp.Q.value = 1;
     n.low.type = 'lowshelf';
     n.low.frequency.value = 120;
     n.mid.type = 'peaking';
@@ -262,10 +589,20 @@ export function buildMultitrack(ctx: BaseAudioContext, s: MtSession, buffers: Ma
     n.comp.knee.value = 8;
     n.comp.attack.value = 0.01;
     n.comp.release.value = 0.15;
-    setTrack(n, t, audibleOf(s, t));
+    if (n.wob) {
+      n.wob.filter.type = 'lowpass';
+      n.wob.shaper.oversample = '2x';
+      // the LFO opens the filter through its detune: cents are octaves, so the sweep sounds even
+      n.wob.depth.connect(n.wob.filter.detune);
+    }
+    const auto = automated(t);
+    setTrack(n, t, audibleOf(s, t), auto);
     const meter = ctx.createAnalyser();
     meter.fftSize = 1024;
-    n.trim.connect(n.cut).connect(n.low).connect(n.mid).connect(n.high).connect(n.comp).connect(n.makeup).connect(n.pan).connect(n.fader);
+    n.trim.connect(n.cut).connect(n.lp).connect(n.low).connect(n.mid).connect(n.high);
+    if (n.wob) n.high.connect(n.wob.filter).connect(n.wob.shaper).connect(n.comp);
+    else n.high.connect(n.comp);
+    n.comp.connect(n.makeup).connect(n.vol).connect(n.pan).connect(n.fader);
     n.fader.connect(meter);
     n.fader.connect(masterFader);
     n.fader.connect(n.rev).connect(revIn);
@@ -273,16 +610,29 @@ export function buildMultitrack(ctx: BaseAudioContext, s: MtSession, buffers: Ma
     meters.set(t.id, meter);
     nodes.set(t.id, n);
 
+    // automation from where playback starts (in the middle of a ramp too)
+    for (const p of SCHEDULED) {
+      const key = pointsKey(t, p);
+      n.auto.set(p, key);
+      const param = paramOf(n, p);
+      if (key && param) applyEvents(param, scheduleEvents(laneOf(t, p)!.points, p, from, mapOf(p)), from, when);
+    }
+    if (n.wob) startLfo(t, s, n.wob, when, from);
+
     for (const c of t.clips) {
-      const buf = buffers.get(c.fileId);
-      if (!buf || clipEnd(c) <= from) continue;
+      const buf = buffers.get(clipSource(c));
+      if (!buf) continue;
+      // a note clip's render starts where the clip does and holds its notes' release past the
+      // clip's end (heard unless the clip fades out); a file's clip plays its region of the file
+      const ring = c.notes && c.fadeOut <= 0 ? Math.max(0, buf.duration - c.length) : 0;
+      if (clipEnd(c) + ring <= from) continue;
       const src = ctx.createBufferSource();
       src.buffer = buf;
       const g = ctx.createGain();
       const cg = dbToGain(c.gainDb);
       const skip = Math.max(0, from - c.start);
       const at = when + Math.max(0, c.start - from);
-      const dur = c.length - skip;
+      const dur = c.length + ring - skip;
       if (dur <= 0) continue;
       // fades as gain automation in context time
       const t0 = when + (c.start - from);
@@ -294,16 +644,20 @@ export function buildMultitrack(ctx: BaseAudioContext, s: MtSession, buffers: Ma
         g.gain.linearRampToValueAtTime(0, t0 + c.length);
       }
       src.connect(g).connect(n.trim);
-      src.start(at, c.offset + skip, dur);
+      src.start(at, (c.notes ? 0 : c.offset) + skip, dur);
       sources.push(src);
     }
   }
 
+  const lfoTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  let latest = s;
   return {
     meters,
     master: masterMeter,
     stop() {
-      for (const src of sources) {
+      for (const tm of lfoTimers.values()) clearTimeout(tm);
+      lfoTimers.clear();
+      for (const src of [...sources, ...lfos]) {
         try {
           src.stop();
         } catch {
@@ -314,10 +668,44 @@ export function buildMultitrack(ctx: BaseAudioContext, s: MtSession, buffers: Ma
       masterMeter.disconnect();
     },
     update(next: MtSession) {
+      latest = next;
       masterFader.gain.value = dbToGain(next.masterDb);
+      // edits take effect now (or where playback starts, if it has not yet), at the timeline time playing then
+      const at = Math.max(when, ctx.currentTime + 0.01);
+      const tl = from + (at - when);
       for (const t of next.tracks) {
         const n = nodes.get(t.id);
-        if (n) setTrack(n, t, audibleOf(next, t));
+        if (!n) continue;
+        // a lane edited while it plays: cancel what it had scheduled and follow the new curve from here
+        for (const p of SCHEDULED) {
+          const key = pointsKey(t, p);
+          if ((n.auto.get(p) ?? '') === key) continue;
+          n.auto.set(p, key);
+          const param = paramOf(n, p);
+          if (param) reschedule(param, key ? scheduleEvents(laneOf(t, p)!.points, p, tl, mapOf(p)) : [], at, restOf(t, p));
+        }
+        setTrack(n, t, audibleOf(next, t), automated(t));
+        const wob = n.wob;
+        if (wob && lfoKey(t, next.bpm) !== wob.lfoKey && !lfoTimers.has(t.id)) {
+          // a new speed, shape or rate lane: a fresh LFO takes over (a moment later, so dragging a
+          // rate point does not remake the whole signal on every pointer move)
+          lfoTimers.set(
+            t.id,
+            setTimeout(() => {
+              lfoTimers.delete(t.id);
+              const cur = latest.tracks.find((x) => x.id === t.id);
+              if (!cur || lfoKey(cur, latest.bpm) === wob.lfoKey) return;
+              const at2 = Math.max(when, ctx.currentTime + 0.02);
+              const old = wob.lfo;
+              startLfo(cur, latest, wob, at2, from + (at2 - when));
+              try {
+                old?.stop(at2);
+              } catch {
+                /* already stopped */
+              }
+            }, 60),
+          );
+        }
       }
     },
   };
@@ -327,8 +715,14 @@ export function buildMultitrack(ctx: BaseAudioContext, s: MtSession, buffers: Ma
 export async function bounceSession(s: MtSession, buffers: Map<string, AudioBuffer>, sampleRate = 48000): Promise<AudioData> {
   const dur = sessionDuration(s);
   if (dur <= 0) throw new Error('The session is empty: drag files from the Files list onto a track first.');
-  // let reverb and echo tails ring out
-  const tail = s.tracks.some((t) => t.reverb > 0 || t.delay > 0) ? Math.min(6, s.reverbDecay + 1) : 0.05;
+  // let reverb and echo tails ring out, and the release of the last notes
+  let tail = s.tracks.some((t) => t.reverb > 0 || t.delay > 0) ? Math.min(6, s.reverbDecay + 1) : 0.05;
+  for (const t of s.tracks) {
+    for (const c of t.clips) {
+      const b = c.notes && c.fadeOut <= 0 ? buffers.get(clipSource(c)) : undefined;
+      if (b) tail = Math.max(tail, Math.min(8, clipEnd(c) + b.duration - c.length - dur));
+    }
+  }
   const len = Math.ceil((dur + tail) * sampleRate);
   const ctx = new OfflineAudioContext(2, len, sampleRate);
   buildMultitrack(ctx, s, buffers, 0, 0, ctx.destination, false);

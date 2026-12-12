@@ -1,23 +1,29 @@
 /**
- * The DJ mixer's Web Audio graph.
+ * The DJ mixer's Web Audio graph (two or four decks).
  *
  *   deck (AudioWorklet: DeckCore) → trim → 3-band isolator EQ (Linkwitz–Riley 24 dB/oct
  *   bands, each band can be killed) → filter (one knob: left = low-pass, right = high-pass)
  *   → beat FX (echo synced to the deck's tempo, or reverb) → channel fader → crossfader
- *   → master → limiter → recorder → speakers
+ *   (each deck on side A, side B or "thru") → master → limiter → recorder → speakers
  *   pre-fader (after FX) → cue (headphone) bus
  *
  *   sampler (AudioWorklet: SamplerCore) → beat: filter → level ┐
  *                                       → pads: level ─────────┴→ master (not through the
  *   crossfader: the beat and the pads stay up whichever deck is live) and → cue bus
  *
- * With one stereo output there is no separate headphone jack, so "split cue" puts the master
- * (mono) on the left channel and the cue bus (mono) on the right: one Y-cable / split headset
- * gives the DJ the classic pre-listen without a second sound card.
- */
+ * Headphones = the cue bus blended with the master (the cue/master knob) at their own level,
+ * sent where the DJ's setup has them:
+ *   split      one stereo output: master (mono) left, headphones (mono) right — a Y-cable or
+ *              split headset gives the classic pre-listen without a second sound card;
+ *   outputs34  a 4-output interface or DJ controller: master on outputs 1–2, headphones on
+ *              3–4, both in full stereo;
+ *   device     a second sound card or headset (a second audio context on that device; it
+ *              runs a few tens of milliseconds behind the master, fine for getting the next
+ *              track ready). */
 import workletUrl from './deck-worklet.ts?worker&url';
 import type { DeckMessage, DeckReport, SamplerMessage, SamplerReport } from './deck-worklet';
 import type { SamplerSound } from '../../core/audio/sampler-core';
+import { beatAt, bpmAt, type BeatGrid } from '../../core/audio/beatgrid';
 import { roomImpulse } from '../../core/audio/effects';
 import type { AudioData } from '../../core/studio/dsp';
 
@@ -36,6 +42,10 @@ export const EQ_KILL_DB = -26;
 
 export type FxKind = 'off' | 'echo' | 'reverb';
 export type XfCurve = 'smooth' | 'cut' | 'linear';
+/** which side of the crossfader a deck is on ('thru': the crossfader leaves it alone) */
+export type XfSide = 'A' | 'B' | 'thru';
+export type CueRoute = 'off' | 'split' | 'outputs34' | 'device';
+export const MAX_DECKS = 4;
 
 function biquad(ctx: BaseAudioContext, type: BiquadFilterType, f: number, q = Math.SQRT1_2): BiquadFilterNode {
   const b = ctx.createBiquadFilter();
@@ -65,7 +75,7 @@ export class DeckChannel {
   readonly node: AudioWorkletNode;
   readonly meter: AnalyserNode;
   /** the latest report from the audio thread */
-  report: DeckReport = { type: 'pos', position: 0, playing: false, speed: 0, scratching: false, time: 0, ended: false, armed: false };
+  report: DeckReport = { type: 'pos', position: 0, playing: false, speed: 0, scratching: false, time: 0, ended: false, armed: false, slip: null, stems: 0 };
   onReport: ((r: DeckReport) => void) | null = null;
   /** the mixer's own listener (the sampler's clock) */
   tap: ((r: DeckReport) => void) | null = null;
@@ -230,11 +240,11 @@ export class SamplerChannel {
     this.node.port.postMessage(m, transfer);
   }
 
-  /** Hands a sound to the audio thread (copies: the caller keeps its own). */
-  static sound(a: AudioData, loop: boolean, beats: number): { sound: SamplerSound; transfer: Transferable[] } {
+  /** Hands a sound to the audio thread (copies: the caller keeps its own). `sustain`: the part a held one-shot loops (frames of `a`). */
+  static sound(a: AudioData, loop: boolean, beats: number, sustain?: { start: number; end: number } | null): { sound: SamplerSound; transfer: Transferable[] } {
     const L = a.channels[0].slice();
     const R = (a.channels[1] ?? a.channels[0]).slice();
-    return { sound: { L, R, rate: a.sampleRate, loop, beats }, transfer: [L.buffer, R.buffer] };
+    return { sound: { L, R, rate: a.sampleRate, loop, beats, sustain: loop ? null : (sustain ?? null) }, transfer: [L.buffer, R.buffer] };
   }
 
   setBeat(a: AudioData | null, beats = 0) {
@@ -243,10 +253,18 @@ export class SamplerChannel {
     this.send({ type: 'beat', sound }, transfer);
   }
 
-  setPad(slot: number, a: AudioData | null, loop = false, beats = 0) {
+  setPad(slot: number, a: AudioData | null, loop = false, beats = 0, sustain?: { start: number; end: number } | null) {
     if (!a) return this.send({ type: 'pad', slot, sound: null });
-    const { sound, transfer } = SamplerChannel.sound(a, loop, beats);
+    const { sound, transfer } = SamplerChannel.sound(a, loop, beats, sustain);
     this.send({ type: 'pad', slot, sound }, transfer);
+  }
+
+  /** a pad press (a held one-shot plays until `release`) */
+  press(slot: number, quantize: boolean) {
+    this.send({ type: 'trigger', slot, quantize });
+  }
+  release(slot: number) {
+    this.send({ type: 'release', slot });
   }
 
   private ramp(p: AudioParam, v: number) {
@@ -285,18 +303,28 @@ export function crossfade(x: number, curve: XfCurve): [number, number] {
 }
 
 export class DjMixer {
-  readonly decks: [DeckChannel, DeckChannel];
+  readonly decks: DeckChannel[];
   readonly sampler: SamplerChannel;
   /** the deck the sampler's clock follows, with its track's beat grid */
-  private follow: { deck: number; bpm: number; firstBeat: number } | null = null;
+  private follow: { deck: number; grid: BeatGrid } | null = null;
   private clockTick = 0;
   readonly masterMeter: AnalyserNode;
   readonly masterMeterR: AnalyserNode;
   private master: GainNode;
   private cueBus: GainNode;
-  private out: GainNode;
-  private split: { merger: ChannelMergerNode; m: GainNode; c: GainNode } | null = null;
+  /** the master after the limiter (the recorder passes it through) */
   private rec: AudioWorkletNode;
+  private out: GainNode;
+  /** headphones: the cue bus and the master blended, at their own level */
+  private phones: GainNode;
+  private phonesCue: GainNode;
+  private phonesMaster: GainNode;
+  /** nodes made for the current headphone route (taken down when it changes) */
+  private routeNodes: AudioNode[] = [];
+  private phonesCtx: AudioContext | null = null;
+  private xf = 0;
+  private curve: XfCurve = 'smooth';
+  private sides: XfSide[] = ['A', 'B', 'A', 'B'];
   private chunks: { L: Float32Array; R: Float32Array }[] = [];
   private recDone: ((a: AudioData) => void) | null = null;
 
@@ -324,16 +352,23 @@ export class DjMixer {
     splitter.connect(this.masterMeterR, 1);
     this.out = ctx.createGain();
     this.rec.connect(this.out).connect(ctx.destination);
-    this.decks = [new DeckChannel(ctx, this.master, this.cueBus), new DeckChannel(ctx, this.master, this.cueBus)];
+    this.phones = ctx.createGain();
+    this.phonesCue = ctx.createGain();
+    this.phonesMaster = ctx.createGain();
+    this.phonesMaster.gain.value = 0;
+    this.cueBus.connect(this.phonesCue).connect(this.phones);
+    this.rec.connect(this.phonesMaster).connect(this.phones);
+    this.decks = Array.from({ length: MAX_DECKS }, () => new DeckChannel(ctx, this.master, this.cueBus));
     this.sampler = new SamplerChannel(ctx, this.master, this.cueBus);
     this.decks.forEach((d, i) => (d.tap = (r) => this.clockFrom(i, r)));
+    this.applyXf();
   }
 
   /**
-   * Locks the sampler's clock to a deck's beat grid (track tempo and first beat, seconds), or
-   * lets it run on its own. `bpm` is the tempo it runs at whenever the deck is not playing.
+   * Locks the sampler's clock to a deck's beat grid (a fixed or a moving one), or lets it run on
+   * its own. `bpm` is the tempo it runs at whenever the deck is not playing.
    */
-  followDeck(f: { deck: number; bpm: number; firstBeat: number } | null, bpm: number) {
+  followDeck(f: { deck: number; grid: BeatGrid } | null, bpm: number) {
     this.follow = f;
     this.sampler.send({ type: 'tempo', bpm });
     if (!f) this.sampler.send({ type: 'free' });
@@ -343,9 +378,9 @@ export class DjMixer {
   private clockFrom(i: number, r: DeckReport) {
     const f = this.follow;
     if (!f || f.deck !== i || !r.playing || r.scratching || r.speed < 0.5 || r.speed > 2 || ++this.clockTick % 4) return;
-    const spb = 60 / f.bpm;
-    // the report's position is the sample played at `time`
-    this.sampler.send({ type: 'sync', beat: (r.position / this.ctx.sampleRate - f.firstBeat) / spb, bps: r.speed / spb, time: r.time });
+    // the report's position is the sample played at `time`; beat 0 of the clock is a bar start
+    const t = r.position / this.ctx.sampleRate;
+    this.sampler.send({ type: 'sync', beat: beatAt(f.grid, t) - f.grid.downbeat, bps: (r.speed * bpmAt(f.grid, t)) / 60, time: r.time });
   }
 
   static async create(ctx: AudioContext): Promise<DjMixer> {
@@ -358,37 +393,133 @@ export class DjMixer {
   }
 
   setCrossfader(x: number, curve: XfCurve) {
-    const [a, b] = crossfade(x, curve);
-    this.decks[0].setXf(a);
-    this.decks[1].setXf(b);
+    this.xf = x;
+    this.curve = curve;
+    this.applyXf();
   }
 
-  /** split cue: master on the left, cue on the right (both mono) */
-  setSplitCue(on: boolean) {
-    if (on === !!this.split) return;
-    if (on) {
+  setXfSide(deck: number, side: XfSide) {
+    this.sides[deck] = side;
+    this.applyXf();
+  }
+
+  private applyXf() {
+    const [a, b] = crossfade(this.xf, this.curve);
+    this.decks.forEach((d, i) => d.setXf(this.sides[i] === 'A' ? a : this.sides[i] === 'B' ? b : 1));
+  }
+
+  /** headphones: level (dB) and the blend (0: only the cue, 1: only the master) */
+  setPhones(db: number, mix: number) {
+    const m = Math.max(0, Math.min(1, mix));
+    const g = dbToGain(db);
+    // an equal-power blend: the middle is as loud as either end
+    this.phonesCue.gain.setTargetAtTime(Math.cos((m * Math.PI) / 2) * g, this.ctx.currentTime, 0.012);
+    this.phonesMaster.gain.setTargetAtTime(Math.sin((m * Math.PI) / 2) * g, this.ctx.currentTime, 0.012);
+  }
+
+  /** how many outputs the sound card offers (4 or more: the headphones can go to outputs 3–4) */
+  get outputChannels(): number {
+    return this.ctx.destination.maxChannelCount;
+  }
+
+  /**
+   * Sends the headphones where the setup has them (see the top of this file). `device`: the
+   * output device's id for the 'device' route. Throws, with a message for the DJ, when it cannot
+   * (the headphones are then off).
+   */
+  async setCueRoute(route: CueRoute, device = ''): Promise<void> {
+    this.takeDownRoute();
+    const ctx = this.ctx;
+    if (route === 'split') {
       this.out.disconnect();
-      const m = this.ctx.createGain();
-      const c = this.ctx.createGain();
+      const m = ctx.createGain();
+      const c = ctx.createGain();
       for (const g of [m, c]) {
         g.channelCount = 1;
         g.channelCountMode = 'explicit';
         g.channelInterpretation = 'speakers';
       }
-      const merger = this.ctx.createChannelMerger(2);
+      const merger = ctx.createChannelMerger(2);
       this.rec.connect(m).connect(merger, 0, 0);
-      this.cueBus.connect(c).connect(merger, 0, 1);
-      merger.connect(this.ctx.destination);
-      this.split = { merger, m, c };
-    } else if (this.split) {
-      this.split.merger.disconnect();
-      this.split.m.disconnect();
-      this.split.c.disconnect();
-      this.rec.disconnect(this.split.m);
-      this.cueBus.disconnect(this.split.c);
-      this.split = null;
-      this.out.connect(this.ctx.destination);
+      this.phones.connect(c).connect(merger, 0, 1);
+      merger.connect(ctx.destination);
+      this.routeNodes = [m, c, merger];
+    } else if (route === 'outputs34') {
+      const dest = ctx.destination;
+      if (dest.maxChannelCount < 4) {
+        throw new Error(`This sound output has ${dest.maxChannelCount} channels. Outputs 3–4 need a sound card or DJ controller with 4 outputs (set to 4 channels / quadraphonic in the system's sound settings).`);
+      }
+      this.out.disconnect();
+      dest.channelCount = 4;
+      dest.channelCountMode = 'explicit';
+      dest.channelInterpretation = 'discrete';
+      const merger = ctx.createChannelMerger(4);
+      const ms = ctx.createChannelSplitter(2);
+      const ps = ctx.createChannelSplitter(2);
+      this.rec.connect(ms);
+      this.phones.connect(ps);
+      ms.connect(merger, 0, 0);
+      ms.connect(merger, 1, 1);
+      ps.connect(merger, 0, 2);
+      ps.connect(merger, 1, 3);
+      merger.connect(dest);
+      this.routeNodes = [ms, ps, merger];
+    } else if (route === 'device') {
+      const tap = ctx.createMediaStreamDestination();
+      this.phones.connect(tap);
+      this.routeNodes = [tap];
+      try {
+        const pc = new AudioContext({ latencyHint: 'interactive', sinkId: device } as AudioContextOptions);
+        // engines that ignore sinkId in the options
+        const withSink = pc as AudioContext & { setSinkId?: (id: string) => Promise<void>; sinkId?: string };
+        if (device && withSink.setSinkId && withSink.sinkId !== device) await withSink.setSinkId(device);
+        pc.createMediaStreamSource(tap.stream).connect(pc.destination);
+        await pc.resume();
+        this.phonesCtx = pc;
+      } catch (err) {
+        this.takeDownRoute();
+        throw new Error(`The headphone output could not be opened: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
+  }
+
+  private takeDownRoute() {
+    for (const n of this.routeNodes) {
+      for (const src of [this.rec, this.phones] as AudioNode[]) {
+        try {
+          src.disconnect(n);
+        } catch {
+          /* it was not fed by this one */
+        }
+      }
+      n.disconnect();
+    }
+    this.routeNodes = [];
+    void this.phonesCtx?.close();
+    this.phonesCtx = null;
+    const dest = this.ctx.destination;
+    if (dest.channelCount !== 2) {
+      dest.channelCount = 2;
+      dest.channelInterpretation = 'speakers';
+    }
+    this.out.disconnect();
+    this.out.connect(dest);
+  }
+
+  /** the main output device ('' = the system default); every Audio Pro view plays through it */
+  async setOutputDevice(id: string): Promise<void> {
+    const c = this.ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    if (!c.setSinkId) throw new Error('Choosing a sound output needs a newer version of the app.');
+    await c.setSinkId(id);
+  }
+
+  /** the sound outputs (names can be missing until the system lets the app read them) */
+  static async outputs(): Promise<{ id: string; label: string }[]> {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return all
+      .filter((d) => d.kind === 'audiooutput' && d.deviceId !== 'default' && d.deviceId !== 'communications')
+      .map((d, i) => ({ id: d.deviceId, label: d.label || `Output ${i + 1}` }));
   }
 
   startRecording() {
@@ -424,9 +555,10 @@ export class DjMixer {
       d.dispose();
     }
     this.sampler.dispose();
+    this.takeDownRoute();
     this.rec.disconnect();
     this.out.disconnect();
-    this.split?.merger.disconnect();
+    this.phones.disconnect();
   }
 }
 

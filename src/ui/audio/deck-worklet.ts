@@ -2,8 +2,9 @@
  * Audio-thread processors for the DJ view (loaded with audioWorklet.addModule):
  *
  *   'fe-deck'      one deck: DeckCore renders 128 frames at a time, controlled by messages
- *                  (load, play, pause, seek, tempo, bend, scratch, keylock, loop); reports its
- *                  position ~190 times a second so the waveform and sync read the real play head.
+ *                  (load, play, pause, seek, tempo, bend, scratch, keylock, key shift, loop, slip,
+ *                  stems); reports its position ~190 times a second so the waveform and sync read
+ *                  the real play head.
  *   'fe-sampler'   the beat and the sample pads (SamplerCore) on a clock of their own or locked
  *                  to a deck; two stereo outputs (0 the beat, 1 the pads); reports ~45 times a
  *                  second (beat lights, pad lights, the step under the play head).
@@ -32,7 +33,15 @@ export type DeckMessage =
   | { type: 'bend'; value: number }
   | { type: 'scratch'; value: number | null }
   | { type: 'keylock'; value: boolean }
-  | { type: 'loop'; value: DeckLoop | null };
+  /** key shift, semitones */
+  | { type: 'pitch'; value: number }
+  | { type: 'loop'; value: DeckLoop | null }
+  | { type: 'slip'; on: boolean }
+  /** chunk `index` (STEM_CHUNK frames) of [vocals L, vocals R, drums L, drums R, bass L, bass R] */
+  | { type: 'stems'; index: number; data: Int16Array[] }
+  | { type: 'stems-clear' }
+  /** vocals, drums, bass, instruments: 0 … 1 */
+  | { type: 'stem-levels'; levels: number[] };
 
 export interface DeckReport {
   type: 'pos';
@@ -47,6 +56,10 @@ export interface DeckReport {
   ended: boolean;
   /** a start is scheduled (play with `at`) and has not happened yet */
   armed: boolean;
+  /** while slipping: where the track would be (frames) */
+  slip: number | null;
+  /** frames from the start that have stems */
+  stems: number;
 }
 
 export type SamplerMessage =
@@ -54,6 +67,8 @@ export type SamplerMessage =
   | { type: 'beat-play'; on: boolean }
   | { type: 'pad'; slot: number; sound: SamplerSound | null }
   | { type: 'trigger'; slot: number; quantize: boolean }
+  /** a held pad let go */
+  | { type: 'release'; slot: number }
   | { type: 'stop-pads' }
   | { type: 'stop' }
   | { type: 'tempo'; bpm: number }
@@ -104,8 +119,24 @@ class DeckProcessor extends AudioWorkletProcessor {
         case 'keylock':
           c.setKeylock(m.value);
           break;
+        case 'pitch':
+          c.setPitch(m.value);
+          break;
         case 'loop':
           c.setLoop(m.value);
+          break;
+        case 'slip':
+          if (m.on) c.slipStart();
+          else c.slipEnd();
+          break;
+        case 'stems':
+          c.addStems(m.index, m.data);
+          break;
+        case 'stems-clear':
+          c.clearStems();
+          break;
+        case 'stem-levels':
+          c.setStemLevels(m.levels);
           break;
       }
       this.report();
@@ -114,7 +145,7 @@ class DeckProcessor extends AudioWorkletProcessor {
 
   private report() {
     const c = this.core;
-    const r: DeckReport = { type: 'pos', position: c.heard(), playing: c.playing, speed: c.speed, scratching: c.scratch !== null, time: this.at, ended: c.ended, armed: c.armed };
+    const r: DeckReport = { type: 'pos', position: c.heard(), playing: c.playing, speed: c.speed, scratching: c.scratch !== null, time: this.at, ended: c.ended, armed: c.armed, slip: c.slipPos, stems: c.stemsReady };
     c.ended = false;
     this.port.postMessage(r);
   }
@@ -153,6 +184,9 @@ class SamplerProcessor extends AudioWorkletProcessor {
           break;
         case 'trigger':
           c.trigger(m.slot, m.quantize);
+          break;
+        case 'release':
+          c.release(m.slot);
           break;
         case 'stop-pads':
           c.stopPads();

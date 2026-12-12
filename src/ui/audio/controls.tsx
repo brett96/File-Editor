@@ -4,6 +4,7 @@
  * (role="slider" with aria values) and cheap to render.
  */
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { capturePointer } from './touch';
 
 interface SliderProps {
   value: number;
@@ -66,30 +67,40 @@ function keyStep(e: KeyboardEvent, p: SliderProps): boolean {
 }
 
 /** Drag vertically: 200 px from end to end (Shift: 10× finer). */
+/**
+ * Dragging a knob or fader. Each control follows the one pointer that grabbed it, so on a touch
+ * screen every finger can work a control of its own at the same time (two EQs and a fader).
+ */
 function useDrag(p: SliderProps, axis: 'y' | 'x', span = 200) {
-  const ref = useRef<{ y: number; t: number } | null>(null);
+  const ref = useRef<{ y: number; t: number; id: number } | null>(null);
   const latest = useRef(p);
   latest.current = p;
+  const end = (e: RPointerEvent<HTMLElement>) => {
+    if (ref.current?.id === e.pointerId) ref.current = null;
+  };
   return {
-    onPointerDown(e: RPointerEvent<HTMLElement>) {
-      if (p.disabled || e.button !== 0) return;
+    /** `jump`: moves the control to where it was pressed first (a fader's track) and gives that position, 0 … 1 */
+    onPointerDown(e: RPointerEvent<HTMLElement>, jump?: () => number | undefined) {
+      if (p.disabled || e.button !== 0 || ref.current) return;
       e.preventDefault();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      (e.currentTarget as HTMLElement).focus();
-      ref.current = { y: axis === 'y' ? e.clientY : e.clientX, t: toNorm(p.value, p) };
+      capturePointer(e.currentTarget as HTMLElement, e.pointerId);
+      // (a second finger elsewhere then takes the focus: harmless, the drag goes on)
+      (e.currentTarget as HTMLElement).focus({ preventScroll: true });
+      const t = jump?.() ?? toNorm(p.value, p);
+      ref.current = { y: axis === 'y' ? e.clientY : e.clientX, t: clamp(t, 0, 1), id: e.pointerId };
     },
     onPointerMove(e: RPointerEvent<HTMLElement>) {
       const s = ref.current;
-      if (!s) return;
+      if (!s || s.id !== e.pointerId) return;
       const cur = axis === 'y' ? e.clientY : e.clientX;
       const delta = (axis === 'y' ? s.y - cur : cur - s.y) / span / (e.shiftKey ? 10 : 1);
       s.y = cur;
       s.t = clamp(s.t + delta, 0, 1);
       latest.current.onChange(fromNorm(s.t, latest.current));
     },
-    onPointerUp() {
-      ref.current = null;
-    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    onLostPointerCapture: end,
     onDoubleClick() {
       if (p.reset !== undefined && !p.disabled) p.onChange(p.reset);
     },
@@ -180,16 +191,17 @@ export function Fader(p: SliderProps & { length?: number; horizontal?: boolean; 
         if (keyStep(e, p)) e.preventDefault();
       }}
       {...drag}
-      onPointerDown={(e) => {
+      onPointerDown={(e) =>
         // a click on the track jumps there; then dragging continues from it
-        const el = trackRef.current;
-        if (el && e.target === el) {
+        drag.onPointerDown(e, () => {
+          const el = trackRef.current;
+          if (!el || e.target !== el) return undefined;
           const r = el.getBoundingClientRect();
-          const tt = p.horizontal ? (e.clientX - r.left) / r.width : 1 - (e.clientY - r.top) / r.height;
+          const tt = clamp(p.horizontal ? (e.clientX - r.left) / r.width : 1 - (e.clientY - r.top) / r.height, 0, 1);
           p.onChange(fromNorm(tt, p));
-        }
-        drag.onPointerDown(e);
-      }}
+          return tt;
+        })
+      }
     >
       {p.ticks?.map((v) => (
         <span key={v} className="ap-fader-tick" style={p.horizontal ? { left: `${toNorm(v, p) * 100}%` } : { bottom: `${toNorm(v, p) * 100}%` }} />

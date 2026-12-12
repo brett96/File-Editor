@@ -23,7 +23,7 @@ const DEFAULT_PADS: PadSlot[] = [
   { soundId: 'riser', values: {} },
   { soundId: 'impact', values: {} },
   { soundId: 'wub', values: {} },
-  { soundId: 'laser', values: { count: '3' } },
+  { soundId: 'laser', values: {} },
   { soundId: 'bleeps', values: {} },
   { soundId: 'vinyl', values: {} },
 ];

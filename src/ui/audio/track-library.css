@@ -1,0 +1,511 @@
+/* DJ track library panel: fills its parent, scrolls only inside the table. */
+.ap-lib {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ap-bg);
+  color: var(--ap-text);
+  font-size: 12px;
+}
+.ap-lib.is-dropping .ap-lib-table {
+  outline: 2px dashed var(--ap-accent);
+  outline-offset: -3px;
+}
+.ap-lib-drop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 18, 23, 0.82);
+  border: 2px dashed var(--ap-accent);
+  color: var(--ap-accent);
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 5;
+}
+.ap-lib-side {
+  flex: 0 0 156px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--ap-panel);
+  border-right: 1px solid var(--ap-line);
+  padding: 4px;
+  gap: 1px;
+}
+.ap-lib-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ap-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  flex: none;
+}
+.ap-lib-nav > span:not(.ap-lib-crate-actions) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ap-lib-nav em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ap-muted);
+}
+.ap-lib-nav:hover {
+  background: var(--ap-panel-2);
+  color: var(--ap-text);
+}
+.ap-lib-nav.is-active {
+  background: var(--ap-panel-2);
+  color: var(--ap-text);
+  box-shadow: inset 2px 0 0 var(--ap-accent);
+}
+.ap-lib-nav.is-over {
+  background: #18392f;
+  outline: 1px dashed var(--ap-accent);
+}
+.ap-lib-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding-left: 6px;
+  color: var(--ap-muted);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  flex: none;
+}
+.ap-lib-crates {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ap-lib-crate-actions {
+  display: none;
+  flex: none;
+}
+.ap-lib-crate:hover .ap-lib-crate-actions,
+.ap-lib-crate:focus-within .ap-lib-crate-actions {
+  display: inline-flex;
+}
+.ap-lib-crate:hover em,
+.ap-lib-crate:focus-within em {
+  display: none;
+}
+.ap-lib-crate-actions .ap-icon {
+  width: 18px;
+  height: 18px;
+}
+.ap-lib-rename {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  padding: 0 4px;
+}
+.ap-lib-none {
+  margin: 4px 6px;
+  color: var(--ap-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.ap-lib-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ap-lib-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ap-line);
+}
+.ap-lib-bar .ap-btn {
+  height: 24px;
+  min-width: 24px;
+}
+.ap-lib-title {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ap-lib-search {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 260px;
+  min-width: 120px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--ap-line);
+  border-radius: 6px;
+  background: var(--ap-panel);
+  color: var(--ap-muted);
+}
+.ap-lib-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  outline: none;
+  color: var(--ap-text);
+  font: inherit;
+  padding: 0 !important;
+}
+.ap-lib-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.ap-lib-search .ap-icon {
+  width: 16px;
+  height: 16px;
+}
+.ap-lib-count {
+  color: var(--ap-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ap-lib-table {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+}
+.ap-lib-table:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--ap-accent-2);
+}
+.ap-lib-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) 52px 46px 66px 48px 74px minmax(70px, 140px) 40px 104px;
+  align-items: center;
+  column-gap: 8px;
+  height: 22px;
+  min-width: 700px;
+  padding: 0 8px;
+  box-sizing: border-box;
+}
+.ap-lib-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ap-panel);
+  border-bottom: 1px solid var(--ap-line);
+}
+.ap-lib-th {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ap-muted);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  text-align: left;
+}
+.ap-lib-th:hover,
+.ap-lib-th.is-sorted {
+  color: var(--ap-text);
+}
+.ap-lib-body {
+  position: relative;
+  min-width: 700px;
+}
+.ap-lib-item {
+  position: absolute;
+  left: 0;
+  right: 0;
+  cursor: default;
+  user-select: none;
+  border-left: 3px solid var(--lib-color, transparent);
+  padding-left: 5px;
+}
+.ap-lib-item:hover {
+  background: var(--ap-panel-2);
+}
+.ap-lib-item.is-selected {
+  background: #1b2b3a;
+}
+.ap-lib-item.is-loaded .ap-lib-name {
+  color: var(--ap-accent);
+}
+.ap-lib-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ap-lib-item .c-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ap-lib-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ap-lib-deck {
+  flex: none;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--ap-accent);
+  color: #06201a;
+  font-size: 10px;
+  text-align: center;
+}
+.c-bpm,
+.c-length,
+.c-plays,
+.c-energy {
+  font-variant-numeric: tabular-nums;
+}
+.c-bpm,
+.c-length,
+.c-plays {
+  text-align: right;
+}
+.ap-lib-head .c-bpm,
+.ap-lib-head .c-length,
+.ap-lib-head .c-plays {
+  justify-content: flex-end;
+}
+.ap-lib-key {
+  display: inline-block;
+  min-width: 26px;
+  padding: 0 4px;
+  border-radius: 3px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--ap-text);
+}
+.ap-lib-key.is-match {
+  background: #1f8a6d;
+  color: #fff;
+}
+.c-energy {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ap-lib-ebar {
+  display: inline-block;
+  width: 34px;
+  height: 5px;
+  border-radius: 3px;
+  background: #272d38;
+  overflow: hidden;
+  flex: none;
+}
+.ap-lib-ebar u {
+  display: block;
+  height: 100%;
+  text-decoration: none;
+}
+.c-rating {
+  display: flex;
+  align-items: center;
+}
+.ap-lib-star {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #4a5262;
+  cursor: pointer;
+}
+.ap-lib-star:hover,
+.ap-lib-star.is-on {
+  color: var(--ap-amber);
+}
+.ap-lib-star.is-on svg {
+  fill: currentColor;
+}
+.c-tags {
+  color: var(--ap-muted);
+}
+.c-act {
+  display: flex;
+  gap: 2px;
+  justify-content: flex-end;
+}
+.ap-lib-load {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 3px;
+  border: 1px solid var(--ap-line);
+  border-radius: 3px;
+  background: var(--ap-panel-2);
+  color: var(--ap-text);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ap-lib-load:hover {
+  border-color: var(--ap-accent);
+  color: var(--ap-accent);
+}
+.ap-lib-edit {
+  color: var(--ap-muted);
+}
+.ap-lib-empty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 6px;
+  min-height: 90px;
+  padding: 12px 24px;
+  color: var(--ap-muted);
+  text-align: center;
+}
+.ap-lib-empty p {
+  margin: 0;
+  max-width: 460px;
+  line-height: 1.4;
+}
+.ap-lib-foot {
+  flex: none;
+  display: flex;
+  gap: 12px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.ap-lib-foot:empty {
+  display: none;
+}
+.ap-lib-foot > span {
+  height: 18px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ap-lib-warn {
+  color: var(--ap-amber);
+}
+.ap-lib-busy {
+  color: var(--ap-accent-2);
+}
+.ap-lib-note {
+  color: var(--ap-accent);
+}
+
+/* the details popover covers the right of the panel, so it works in a short drawer */
+.ap-lib-pop {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  bottom: 4px;
+  width: 300px;
+  max-width: calc(100% - 12px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--ap-panel);
+  border: 1px solid #353d4b;
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  z-index: 6;
+}
+.ap-lib-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ap-lib-pop-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ap-lib-pop label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ap-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.ap-lib-pop input,
+.ap-lib-pop textarea,
+.ap-lib-pop select {
+  background: var(--ap-bg);
+  color: var(--ap-text);
+  border: 1px solid var(--ap-line);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ap-lib-pop textarea {
+  resize: none;
+}
+.ap-lib-pop-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.ap-lib-swatches {
+  display: flex;
+  gap: 5px;
+}
+.ap-lib-swatch {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--ap-line);
+  border-radius: 50%;
+  padding: 0;
+  background: var(--ap-panel-2);
+  color: var(--ap-muted);
+  cursor: pointer;
+  line-height: 1;
+}
+.ap-lib-swatch.is-on {
+  outline: 2px solid var(--ap-text);
+  outline-offset: 1px;
+}
+.ap-lib-pop-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: auto;
+}

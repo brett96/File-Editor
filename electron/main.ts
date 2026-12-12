@@ -1154,11 +1154,17 @@ function registerUpdateIpc() {
 
 // ── startup ────────────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
-  // deny every permission prompt (camera, mic, notifications, geolocation…) — none are needed
-  // Local fonts are the one exception: Vector Studio reads an installed font's outlines to convert text to paths.
+  // deny every permission prompt (camera, mic, notifications, geolocation…) — none are needed.
+  // The exceptions, for the app's own pages only: local fonts (Vector Studio reads an installed
+  // font's outlines to convert text to paths), MIDI (Audio Pro's DJ view takes DJ controllers;
+  // no SysEx) and choosing a sound output (the DJ view's headphone output on a second device).
   const isAppOrigin = (url: string) => (DEV_URL ? url.startsWith(DEV_URL) : url.startsWith(APP_ORIGIN + '/'));
-  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb((perm as string) === 'local-fonts' && isAppOrigin(wc.getURL())));
-  session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => (perm as string) === 'local-fonts' && isAppOrigin(origin + '/'));
+  const ALLOWED = new Set(['local-fonts', 'midi', 'speaker-selection']);
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(ALLOWED.has(perm as string) && isAppOrigin(wc.getURL())));
+  // the check for 'media' (audio) only lets the app read the names of sound outputs for that
+  // choice; using a microphone still goes through the request above, which says no
+  session.defaultSession.setPermissionCheckHandler((_wc, perm, origin, details) =>
+    isAppOrigin(origin + '/') && (ALLOWED.has(perm as string) || ((perm as string) === 'media' && (details as { mediaType?: string }).mediaType !== 'video')));
   // never fetch anything from the network except the dev server
   session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
     const u = details.url;

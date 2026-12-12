@@ -65,7 +65,19 @@ export interface SoundDef {
   /** peak level, dBFS (beds sit lower) */
   peakDb?: number;
   params: SoundParam[];
-  render(x: Ctx): Float32Array[];
+  render(x: Ctx): Float32Array[] | Held;
+}
+
+/** A holdable sound as a definition renders it: `sustain` in frames of the rendered rate. */
+interface Held {
+  channels: Float32Array[];
+  sustain: { start: number; end: number };
+}
+
+/** What a sound renders to: audio, and for sounds that can last as long as a pad is held, the loop inside it. */
+export interface RenderedSound extends AudioData {
+  /** a sound that can last as long as a pad is held: frames [start, end) loop seamlessly (steady level, no click at the seam); after `end` comes a short release tail (≤ 0.35 s) that plays once the pad is let go; before `start`, the attack */
+  sustain?: { start: number; end: number };
 }
 
 const knob = (id: string, label: string, def: number, min = 0, max = 1, step = 0.01, unit: SoundParam['unit'] = '%'): SoundParam => ({ id, label, kind: 'number', min, max, step, unit, default: def });
@@ -76,6 +88,8 @@ const choice = (id: string, label: string, def: string, values: (string | [strin
   default: def,
   choices: values.map((v) => (Array.isArray(v) ? { value: v[0], label: v[1] } : { value: v, label: v })),
 });
+/** The longest release tail of a held sound, seconds. */
+export const MAX_TAIL = 0.35;
 const barsP = (def: string, opts = ['1', '2', '4']) => choice('bars', 'Bars', def, opts);
 const beatsP = (def: string, opts = ['1', '2', '4', '8']) => choice('beats', 'Beats', def, opts);
 const seedP = () => knob('seed', 'Variation', 1, 1, 16, 1, '');
@@ -132,6 +146,35 @@ function place(L: Float32Array, R: Float32Array, src: Float32Array[], at: number
     L[at + i] += sl[i] * gain * pl;
     R[at + i] += sr2[i] * gain * pr;
   }
+}
+
+/**
+ * Makes a held sound out of a steady source: frames [start, start+len) of the result loop
+ * seamlessly, and after them comes a release tail. `src` must stay steady from `start - fade`
+ * on and be at least `start + max(len, tail)` long. The loop's last `fade` frames glide into the
+ * frames before `start` (equal power), so the wrap has no seam; the tail carries on from `start`
+ * (where the wrap leads) and dies away. `tailFx` colours the tail only (an echo, say).
+ */
+function holdable(src: Float32Array[], sr: number, o: { start: number; len: number; tail: number; fade: number; tailFx?: (t: Float32Array[]) => Float32Array[] }): Held {
+  const { start, len, tail, fade } = o;
+  const end = start + len;
+  const tau = tail / 4;
+  const out: Float32Array[] = src.map((ch) => {
+    const r = new Float32Array(end + tail);
+    r.set(ch.subarray(0, end));
+    for (let i = 0; i < fade; i++) {
+      const a = ((i + 0.5) / fade) * (Math.PI / 2);
+      r[end - fade + i] = ch[end - fade + i] * Math.cos(a) + ch[start - fade + i] * Math.sin(a);
+    }
+    return r;
+  });
+  let rel: Float32Array[] = src.map((ch) => Float32Array.from({ length: tail }, (_, i) => ch[start + i] * Math.exp(-i / tau)));
+  if (o.tailFx) rel = o.tailFx(rel);
+  const dead = Math.round(0.04 * sr);
+  for (let k = 0; k < out.length; k++) {
+    for (let i = 0; i < tail; i++) out[k][end + i] = rel[k][i] * Math.min(1, (tail - i) / dead);
+  }
+  return { channels: out, sustain: { start, end } };
 }
 
 export const SOUNDS: SoundDef[] = [
@@ -231,9 +274,10 @@ export const SOUNDS: SoundDef[] = [
     loop: false,
     synced: true,
     tonal: true,
-    params: [beatsP('4', ['2', '4', '8']), choice('from', 'From', 'high', [['high', '2 octaves up'], ['mid', '1 octave up']]), knob('drive', 'Drive', 0.3)],
+    params: [beatsP('2', ['1', '2', '4']), choice('from', 'From', 'high', [['high', '2 octaves up'], ['mid', '1 octave up']]), knob('drive', 'Drive', 0.3)],
     render: ({ s, sr, v, c, beat }) => {
-      const T = Number(c('beats')) * beat;
+      // a boom, not a drone: never longer than 1.5 s, whatever the tempo
+      const T = Math.min(1.5, Number(c('beats')) * beat);
       const n = Math.round(T * sr);
       const root = bassRoot(s.tonic);
       const f0 = midiHz(root + (c('from') === 'high' ? 24 : 12));
@@ -243,7 +287,7 @@ export const SOUNDS: SoundDef[] = [
       for (let i = 0; i < n; i++) {
         const u = i / n;
         ph += (f0 * Math.pow(f1 / f0, Math.pow(u, 0.6))) / sr;
-        const amp = Math.min(1, i / (0.004 * sr)) * (u < 0.6 ? 1 : Math.pow(1 - (u - 0.6) / 0.4, 1.5));
+        const amp = Math.min(1, i / (0.004 * sr)) * (u < 0.4 ? 1 : Math.pow(1 - (u - 0.4) / 0.6, 1.5));
         out[i] = sat(Math.sin(TAU * ph) * amp, 1 + v('drive') * 4);
       }
       return mono2(out);
@@ -291,67 +335,64 @@ export const SOUNDS: SoundDef[] = [
     id: 'airhorn',
     name: 'Air horn',
     category: 'fx',
-    description: 'The sound-system air horn: a bright, distorted blast with echo.',
+    description: 'The sound-system air horn: one bright, distorted blast that lasts as long as the pad is held, then dies away with an echo. Tap the pad for a "baap", or tap out your own pattern.',
     loop: false,
     synced: false,
     tonal: false,
-    params: [choice('pattern', 'Pattern', 'classic', [['classic', 'Baa-ba-ba-baaa'], ['single', 'Single'], ['double', 'Double']]), knob('pitch', 'Pitch', 0, -7, 7, 1, 'st'), knob('echo', 'Echo', 0.35)],
-    render: ({ sr, v, c, beat }) => {
-      const sets: Record<string, [number, number][]> = {
-        classic: [[0, 0.34], [0.4, 0.5], [0.55, 0.65], [0.72, 1.45]],
-        single: [[0, 1.1]],
-        double: [[0, 0.3], [0.36, 1.2]],
-      };
-      const blasts = sets[c('pattern')] ?? sets.classic;
-      const n = Math.round((blasts[blasts.length - 1][1] + 0.12) * sr);
+    params: [knob('pitch', 'Pitch', 0, -7, 7, 1, 'st'), knob('echo', 'Echo', 0.35)],
+    render: ({ sr, v }) => {
+      const f0 = 466.16 * Math.pow(2, v('pitch') / 12);
+      const start = Math.round(0.1 * sr);
+      const fade = Math.round(0.03 * sr);
+      const tail = Math.round(0.3 * sr);
+      // the loop holds a whole number of cycles of every layer (detunes included), so it is exactly periodic
+      const cycles = Math.max(2, Math.round(0.28 * f0));
+      const len = Math.round((cycles * sr) / f0);
+      const f = (cycles * sr) / len;
+      const n = start + len + tail;
       const out = new Float32Array(n);
-      const f = 466.16 * Math.pow(2, v('pitch') / 12);
       const o = [new Osc(), new Osc(0.21), new Osc(0.57), new Osc(0.8)];
       const bp = new Svf().set(1400, 0.9, sr);
       const lp = new OnePole().set(6500, sr);
       const hp = new OnePole().set(250, sr);
       for (let i = 0; i < n; i++) {
         const t = i / sr;
-        let env = 0;
-        let scoop = 1;
-        for (const [a, b] of blasts) {
-          if (t < a || t > b + 0.15) continue;
-          const e = Math.min(1, (t - a) / 0.012) * (t > b ? Math.exp(-(t - b) / 0.03) : 1);
-          if (e > env) {
-            env = e;
-            scoop = 1 - 0.09 * Math.exp(-(t - a) / 0.025);
-          }
-        }
-        const ff = (f * scoop * (1 + 0.004 * Math.sin(TAU * 5.5 * t))) / sr;
-        let x = (o[0].saw(ff) + o[1].saw(ff * 1.0046) + o[2].saw(ff * 0.9952)) / 3 + o[3].square(ff * 2.004) * 0.25;
+        const env = Math.min(1, t / 0.012);
+        const scoop = 1 - 0.09 * Math.exp(-t / 0.025);
+        const ff = (f * scoop * (1 + 0.004 * Math.sin((TAU * 2 * i) / len))) / sr;
+        let x = (o[0].saw(ff) + o[1].saw(ff * (1 + 1 / cycles)) + o[2].saw(ff * (1 - 1 / cycles))) / 3 + o[3].square(ff * (2 + 2 / cycles)) * 0.25;
         x = sat(x * 2.5, 4);
         bp.run(x);
         out[i] = lp.lp(bp.bp * 0.8 + hp.hp(x) * 0.35) * env;
       }
-      const e = echo([out], sr, { time: 0.75 * beat, feedback: 0.38, wet: v('echo'), pingpong: true, tone: 4000 });
-      return reverb(e, sr, { size: 0.4, damp: 0.5, wet: 0.08, tail: 0.6 });
+      // the echo lives in the release only, so the held blast stays steady
+      return holdable(mono2(out), sr, { start, len, tail, fade, tailFx: (t) => echo(t, sr, { time: 0.1, feedback: 0.4, wet: v('echo'), pingpong: true, tone: 4000 }) });
     },
   },
   {
     id: 'siren',
     name: 'Dub siren',
     category: 'fx',
-    description: 'The sound-system siren: a square wave swept up, down or between two notes in time, into a dub echo.',
+    description: 'The sound-system siren: a square wave swept up, down or between two notes in time. It keeps sweeping while the pad is held, then dies away into a dub echo.',
     loop: false,
     synced: true,
     tonal: false,
     params: [
       choice('sweep', 'Sweep', 'rise', [['rise', 'Rise'], ['fall', 'Fall'], ['wail', 'Wee-woo'], ['wobble', 'Wobble']]),
       choice('rate', 'Speed', '1/4', ['1/2', '1/4', '1/8', '1/16']),
-      barsP('1'),
       knob('pitch', 'Pitch', 0, -12, 12, 1, 'st'),
       knob('echo', 'Echo', 0.45),
     ],
     render: ({ sr, v, c, beat }) => {
-      const T = Number(c('bars')) * 4 * beat;
-      const n = Math.round(T * sr);
-      const out = new Float32Array(n);
       const per = LFO_RATES[c('rate') as LfoRate] || 1;
+      // the held part is whole sweeps (at least a quarter second), so it repeats exactly
+      const cyc = beat / per;
+      const len = Math.round(Math.ceil(0.25 / cyc) * cyc * sr);
+      const start = Math.round(0.06 * sr);
+      const fade = Math.round(0.025 * sr);
+      const tail = Math.round(0.34 * sr);
+      const n = start + len + tail;
+      const out = new Float32Array(n);
       const o1 = new Osc();
       const o2 = new Osc();
       const lp = new Svf().set(3500, 0.8, sr);
@@ -364,11 +405,9 @@ export const SOUNDS: SoundDef[] = [
         const semis = sweep === 'fall' ? 12 * (1 - u) : sweep === 'wail' ? (u < 0.5 ? 0 : 7) : sweep === 'wobble' ? 5 * Math.sin(TAU * ph) : 12 * u;
         const dt = (523.25 * Math.pow(2, (v('pitch') + sm.lp(semis)) / 12)) / sr;
         const x = o1.square(dt) * 0.5 + o2.sine(dt) * 0.5;
-        const env = Math.min(1, t / 0.01) * Math.min(1, (T - t) / 0.03);
-        out[i] = sat(lp.run(x) * 1.2, 1.5) * env;
+        out[i] = sat(lp.run(x) * 1.2, 1.5) * Math.min(1, t / 0.01);
       }
-      const e = echo([out], sr, { time: 0.75 * beat, feedback: 0.55, wet: v('echo'), pingpong: true, tone: 3500 });
-      return reverb(e, sr, { size: 0.5, damp: 0.5, wet: 0.12, tail: 1 });
+      return holdable(mono2(out), sr, { start, len, tail, fade, tailFx: (t) => echo(t, sr, { time: 0.12, feedback: 0.5, wet: v('echo'), pingpong: true, tone: 3500 }) });
     },
   },
   {
@@ -379,7 +418,7 @@ export const SOUNDS: SoundDef[] = [
     loop: false,
     synced: true,
     tonal: true,
-    params: [barsP('4', ['1', '2', '4', '8', '16']), knob('tone', 'Synth', 0.5), knob('bright', 'Brightness', 0.7)],
+    params: [barsP('1', ['1', '2', '4', '8']), knob('tone', 'Synth', 0.5), knob('bright', 'Brightness', 0.7)],
     render: ({ s, sr, v, c, beat }) => riserLayer(Math.round(Number(c('bars')) * 4 * beat * sr), sr, s.tonic, v('tone'), v('bright')),
   },
   {
@@ -390,7 +429,7 @@ export const SOUNDS: SoundDef[] = [
     loop: false,
     synced: true,
     tonal: false,
-    params: [barsP('4', ['2', '4', '8']), knob('rise', 'Pitch rise', 7, 0, 12, 1, 'st'), knob('riser', 'Noise riser', 0.5)],
+    params: [barsP('2', ['1', '2', '4']), knob('rise', 'Pitch rise', 7, 0, 12, 1, 'st'), knob('riser', 'Noise riser', 0.5)],
     render: ({ s, sr, v, c, beat }) => {
       const B = Number(c('bars')) * 4;
       const n = Math.round(B * beat * sr);
@@ -435,7 +474,7 @@ export const SOUNDS: SoundDef[] = [
     loop: false,
     synced: true,
     tonal: false,
-    params: [beatsP('4', ['2', '4', '8']), knob('bright', 'Brightness', 0.6)],
+    params: [beatsP('2', ['1', '2', '4']), knob('bright', 'Brightness', 0.6)],
     render: ({ sr, v, c, beat }) => {
       const T = Number(c('beats')) * beat;
       const n = Math.round(T * sr);
@@ -460,7 +499,7 @@ export const SOUNDS: SoundDef[] = [
         L[i] = (bpL.bp + tone) * amp;
         R[i] = (bpR.bp + tone) * amp;
       }
-      return reverb([L, R], sr, { size: 0.7, damp: 0.4, wet: 0.22, tail: 1.2 });
+      return reverb([L, R], sr, { size: 0.6, damp: 0.4, wet: 0.2, tail: 0.35 });
     },
   },
   {
@@ -474,7 +513,9 @@ export const SOUNDS: SoundDef[] = [
     params: [knob('size', 'Size', 0.6), knob('pitch', 'Pitch', 0, -12, 12, 1, 'st'), knob('bright', 'Brightness', 0.5)],
     render: ({ sr, v }) => {
       const size = v('size');
-      const n = Math.round((0.5 + size * 0.8) * sr);
+      // a hit, not a wash: at most 1.4 s with its room, ending in a short fade
+      const T = 0.8 + size * 0.6;
+      const n = Math.round((T - 0.3) * sr);
       const [L, R] = stereo(n);
       const k = Math.pow(2, v('pitch') / 12);
       const nz = new Noise(9);
@@ -483,12 +524,14 @@ export const SOUNDS: SoundDef[] = [
       for (let i = 0; i < n; i++) {
         const t = i / sr;
         ph += ((42 + 140 * Math.exp(-t / 0.045)) * k) / sr;
-        const thump = sat(Math.sin(TAU * ph) * Math.exp(-t / (0.45 + size * 0.6)) * 1.5, 2);
+        const thump = sat(Math.sin(TAU * ph) * Math.exp(-t / (0.15 + size * 0.25)) * 1.5, 2);
         const burst = lp.lp(nz.white()) * Math.exp(-t / 0.12) * 0.5;
         L[i] = R[i] = thump + burst;
       }
       place(L, R, drumHit('crash', { kit: 'heavy', tune: v('pitch'), decay: 0.6 }, sr), 0, v('bright') * 0.35);
-      return reverb([L, R], sr, { size: 0.75 + size * 0.2, damp: 0.35, wet: 0.22 + size * 0.3, tail: 1.5 + size * 3 });
+      const room = reverb([L, R], sr, { size: 0.6 + size * 0.2, damp: 0.4, wet: 0.2 + size * 0.2, tail: 0.3 });
+      for (const ch of room) fadeEnds(ch, sr, 0, 150);
+      return room;
     },
   },
   {
@@ -522,7 +565,7 @@ export const SOUNDS: SoundDef[] = [
     loop: false,
     synced: false,
     tonal: false,
-    params: [choice('count', 'Shots', '1', [['1', '1'], ['3', '3'], ['8', '8 (burst)']]), knob('pitch', 'Pitch', 0, -12, 12, 1, 'st'), knob('echo', 'Echo', 0.25)],
+    params: [choice('count', 'Shots', '1', [['1', '1'], ['3', '3'], ['8', '8 (burst)']]), knob('pitch', 'Pitch', 0, -12, 12, 1, 'st'), knob('echo', 'Echo', 0.2)],
     render: ({ sr, v, c, beat }) => {
       const count = Number(c('count'));
       const gap = count === 8 ? beat / 4 : beat / 2;
@@ -542,7 +585,12 @@ export const SOUNDS: SoundDef[] = [
         }
         place(L, R, [zap], Math.round(s * gap * sr), 1, count > 1 ? (s % 2 ? 0.6 : -0.6) : 0);
       }
-      return echo([L, R], sr, { time: 0.5 * beat, feedback: 0.3, wet: v('echo'), pingpong: true, tone: 5000 });
+      // a short slap echo, cut to the last zap plus a moment
+      const e = echo([L, R], sr, { time: 0.09, feedback: 0.3, wet: v('echo'), pingpong: true, tone: 5000 });
+      const keep = Math.min(e[0].length, Math.round(((count - 1) * gap + 0.3) * sr));
+      const cut = e.map((ch) => ch.slice(0, keep));
+      for (const ch of cut) fadeEnds(ch, sr, 0, 40);
+      return cut;
     },
   },
 
@@ -648,7 +696,7 @@ export const SOUNDS: SoundDef[] = [
     loop: false,
     synced: true,
     tonal: true,
-    params: [beatsP('2', ['1', '2', '4']), knob('crush', 'Crush', 0.5), seedP()],
+    params: [beatsP('1', ['1', '2', '4']), knob('crush', 'Crush', 0.5), seedP()],
     render: ({ s, sr, v, c, beat }) => {
       const T = Number(c('beats')) * beat;
       const n = Math.round(T * sr);
@@ -696,14 +744,17 @@ export const SOUNDS: SoundDef[] = [
     id: 'modem',
     name: 'Data transfer',
     category: 'computer',
-    description: 'Old-school data screech: an answer tone, chirping tones and hiss through a telephone-line filter.',
+    description: 'Old-school data screech: an answer tone and chirps, then hiss through a telephone-line filter that carries on while the pad is held.',
     loop: false,
     synced: false,
     tonal: false,
-    params: [knob('seconds', 'Length', 4, 2, 8, 0.5, 's'), seedP()],
+    params: [seedP()],
     render: ({ sr, v }) => {
-      const D = v('seconds');
-      const n = Math.round(D * sr);
+      const start = Math.round(0.4 * sr);
+      const len = Math.round(0.3 * sr);
+      const fade = Math.round(0.03 * sr);
+      const tail = Math.round(0.25 * sr);
+      const n = start + len + tail;
       const out = new Float32Array(n);
       const r = rng(v('seed') * 31 + 5);
       const nz = new Noise(v('seed') * 3 + 1);
@@ -717,16 +768,16 @@ export const SOUNDS: SoundDef[] = [
       let am = 1;
       let nextSym = 0;
       for (let i = 0; i < n; i++) {
-        const u = i / n;
+        const t = i / sr;
         let x = 0;
-        if (u < 0.12) x = o.sine(2100 / sr) * 0.8;
-        else if (u < 0.3) {
+        if (t < 0.08) x = o.sine(2100 / sr) * 0.8;
+        else if (t < 0.18) {
           if (i >= nextSym) {
             f = r() < 0.5 ? 1270 : 1070;
             nextSym = i + sr / 300;
           }
           x = o.sine(f / sr) * 0.8;
-        } else if (u < 0.55) {
+        } else if (t < 0.28) {
           if (i >= nextSym) {
             f = r() < 0.5 ? 1200 : 2400;
             f2 = r() < 0.5 ? 600 : 1800;
@@ -734,6 +785,7 @@ export const SOUNDS: SoundDef[] = [
           }
           x = o.sine(f / sr) * 0.5 + o2.sine(f2 / sr) * 0.3 + nz.white() * 0.25;
         } else {
+          // the data hiss: steady in level, so it can be held
           if (i >= nextSym) {
             am = 0.3 + 0.7 * r();
             nextSym = i + sr / 100;
@@ -742,10 +794,9 @@ export const SOUNDS: SoundDef[] = [
           x = bp.bp * am * 1.4 + o.sine(1800 / sr) * 0.2 + (r() < 0.0004 ? 0.8 : 0);
         }
         hp.run(x);
-        out[i] = sat(lp.run(hp.hp), 1.3);
+        out[i] = sat(lp.run(hp.hp), 1.3) * Math.min(1, t / 0.01);
       }
-      fadeEnds(out, sr, 10, 10);
-      return mono2(out);
+      return holdable(mono2(out), sr, { start, len, tail, fade });
     },
   },
   {
@@ -799,10 +850,10 @@ export const SOUNDS: SoundDef[] = [
     loop: false,
     synced: true,
     tonal: true,
-    params: [beatsP('2', ['1', '2', '4'])],
+    params: [beatsP('1', ['1', '2', '4'])],
     render: ({ s, sr, c, beat }) => {
       const T = Number(c('beats')) * beat;
-      const n = Math.round((T + 0.9) * sr);
+      const n = Math.round((T + 0.5) * sr);
       const out = new Float32Array(n);
       const step = beat / 8;
       const S = Math.max(1, Math.round(T / step));
@@ -825,9 +876,9 @@ export const SOUNDS: SoundDef[] = [
         const t = i / sr;
         let x = 0;
         for (let j = 0; j < 4; j++) x += dOsc[j].sine(ding[j] / sr) / 4;
-        out[at + i] += x * ad(t, 0.002, 0.25) * 1.2;
+        out[at + i] += x * ad(t, 0.002, 0.15) * 1.2;
       }
-      return reverb([out], sr, { size: 0.5, damp: 0.4, wet: 0.12, tail: 0.6 });
+      return reverb([out], sr, { size: 0.5, damp: 0.4, wet: 0.12, tail: 0.3 });
     },
   },
   {
@@ -838,7 +889,7 @@ export const SOUNDS: SoundDef[] = [
     loop: false,
     synced: true,
     tonal: true,
-    params: [beatsP('2', ['1', '2', '4'])],
+    params: [beatsP('1', ['1', '2', '4'])],
     render: ({ s, sr, c, beat }) => {
       const T = Number(c('beats')) * beat;
       const n = Math.round(T * sr);
@@ -1207,18 +1258,27 @@ export function cleanValues(def: SoundDef, values: Record<string, unknown> | nul
   return out;
 }
 
-/** Renders a sound: missing parameters take their defaults; the result is normalized and, for one-shots, ends without a click. */
-export function renderSound(def: SoundDef, s: SoundSettings, sr: number): AudioData {
+/**
+ * Renders a sound: missing parameters take their defaults; the result is normalized and, for
+ * one-shots, ends without a click. A holdable sound also reports its `sustain` loop (frames of
+ * `sr`); nothing before the end of that loop is trimmed or faded, so the points stay put.
+ */
+export function renderSound(def: SoundDef, s: SoundSettings, sr: number): RenderedSound {
   const values = cleanValues(def, s.values);
   const bpm = clamp(s.bpm || 120, 40, 300);
-  const chs = def.render({ s: { ...s, bpm, values }, sr, beat: 60 / bpm, v: (id) => Number(values[id]), c: (id) => String(values[id]) });
+  const made = def.render({ s: { ...s, bpm, values }, sr, beat: 60 / bpm, v: (id) => Number(values[id]), c: (id) => String(values[id]) });
+  const held = Array.isArray(made) ? null : made;
+  const chs: Float32Array[] = Array.isArray(made) ? made : made.channels;
   normalize(chs, def.peakDb ?? -1);
   if (!def.loop) {
     // a one-shot ends where it falls below −60 dB: an echo's last whisper is not worth keeping
-    // (or a pad lit for)
-    const end = Math.max(1, Math.min(chs[0].length, audibleEnd(chs, 0.001) + Math.round(0.01 * sr)));
+    // (or a pad lit for); a held sound's tail is already cut to length
+    const floor = held ? held.sustain.end + 1 : 1;
+    const end = Math.max(floor, Math.min(chs[0].length, audibleEnd(chs, 0.001) + Math.round(0.01 * sr)));
     if (end < chs[0].length) for (let k = 0; k < chs.length; k++) chs[k] = chs[k].slice(0, end);
     for (const ch of chs) fadeEnds(ch, sr, 0, 3);
   }
-  return toData(chs, sr);
+  const data: RenderedSound = toData(chs, sr);
+  if (held) data.sustain = { ...held.sustain };
+  return data;
 }

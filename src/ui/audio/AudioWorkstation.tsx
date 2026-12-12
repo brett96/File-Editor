@@ -120,7 +120,7 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
       // a soundtrack taken from a video is saved as audio, never back over the video
       const fromVideo = blob.type.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|avi|ts|mts|ogv)$/i.test(name);
       const finalName = fromVideo ? `${name.replace(/\.[^.]+$/, '')}.wav` : name;
-      store.add(finalName, data, { markers, primary: primary && !fromVideo, activate: true, dirty: fromVideo });
+      store.add(finalName, data, { markers, primary: primary && !fromVideo, activate: true, dirty: fromVideo, source: fromVideo ? undefined : blob });
       if (fromVideo && primary) onChangeRef.current();
     } catch (err) {
       onError(`${name}: ${err instanceof Error ? err.message : 'could not be decoded.'}`);
@@ -193,7 +193,7 @@ export const AudioWorkstation = forwardRef<AudioWorkstationHandle, {
           <button type="button" role="tab" aria-selected={view === 'multitrack'} className={cx(view === 'multitrack' && 'is-active')} onClick={() => show('multitrack')} title="Multitrack: put several files on tracks side by side and in time, arrange them, set each track's level, EQ and effects in the mixer, then bounce the mix to one new file.">
             <Layers size={15} /> Multitrack
           </button>
-          <button type="button" role="tab" aria-selected={view === 'dj'} className={cx(view === 'dj' && 'is-active')} onClick={() => show('dj')} title="DJ: two decks to play and blend tracks live. Match their tempo with Sync, jump with hot cues, loop, EQ and filter, blend with the crossfader, fire sample pads and record your mix.">
+          <button type="button" role="tab" aria-selected={view === 'dj'} className={cx(view === 'dj' && 'is-active')} onClick={() => show('dj')} title="DJ: up to four decks to play and blend tracks live. Sync their tempo (even on live-band recordings), take out vocals, drums or bass with stems, play hot cues, rolls and slices on the pads, mix with channel faders and the crossfader, fire sample pads, keep your tracks in a library and record your mix. Works with the keyboard, MIDI controllers and touch screens.">
             <Disc3 size={15} /> DJ
           </button>
           <button type="button" role="tab" aria-selected={view === 'sounds'} className={cx(view === 'sounds' && 'is-active')} onClick={() => show('sounds')} title="Sounds: ready-made beats (house, hip-hop, trap, dubstep, drum & bass …), wubs and basslines, DJ effects, computer sounds and backgrounds. Set the tempo and key, then add them to your session.">

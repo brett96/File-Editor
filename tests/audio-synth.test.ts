@@ -230,13 +230,84 @@ describe('sound library', () => {
 
   it('one-shots end where they fall silent (no long inaudible tails)', () => {
     const sr = 16000;
-    for (const def of SOUNDS.filter((d) => !d.loop)) {
+    // (a held sound's release is cut to length instead, and checked below)
+    for (const def of SOUNDS.filter((d) => !d.loop && !renderSound(d, { bpm: 128, tonic: 9, mode: 'minor', values: {} }, 8000).sustain)) {
       const chs = renderSound(def, { bpm: 128, tonic: 9, mode: 'minor', values: {} }, sr).channels;
       // the last 12 ms (before the 3 ms fade) still has something in it, in one channel or the other
       const n = chs[0].length;
       const tail = chs.flatMap((c) => Array.from(c.subarray(Math.max(0, n - Math.round(0.012 * sr)), n - Math.round(0.004 * sr)), Math.abs));
       expect(Math.max(...tail), def.id).toBeGreaterThan(0.0005);
     }
+  });
+
+  it('every one-shot at its defaults is short and concise', () => {
+    const sr = 22050;
+    // longest default length, seconds (the tempo-tied ones at 90 and 140 BPM)
+    const max: Record<string, number> = { subdrop: 1.6, airhorn: 0.9, siren: 1.6, riser: 2.8, snareroll: 5.5, downlifter: 1.9, impact: 1.5, revcymbal: 1.4, laser: 0.45, glitch: 0.9, modem: 1.2, powerup: 1.8, powerdown: 0.9 };
+    for (const def of SOUNDS.filter((d) => !d.loop)) {
+      expect(max[def.id], `${def.id} needs a limit`).toBeGreaterThan(0);
+      for (const bpm of [90, 140]) {
+        const data = renderSound(def, { bpm, tonic: 5, mode: 'minor', values: {} }, sr);
+        expect(data.channels[0].length / sr, `${def.id} @${bpm}`).toBeLessThanOrEqual(max[def.id]);
+      }
+    }
+  });
+
+  it('held sounds loop a steady, click-free sustain and release within 0.35 s', () => {
+    const sr = 22050;
+    const held = SOUNDS.filter((d) => !d.loop && renderSound(d, { bpm: 120, tonic: 0, mode: 'minor', values: {} }, sr).sustain);
+    expect(held.map((d) => d.id)).toEqual(expect.arrayContaining(['airhorn', 'siren', 'modem']));
+    for (const def of held) {
+      for (const bpm of [90, 140]) {
+        const data = renderSound(def, { bpm, tonic: 0, mode: 'minor', values: {} }, sr);
+        const { start, end } = data.sustain!;
+        const n = data.channels[0].length;
+        expect(start, def.id).toBeGreaterThan(0);
+        expect(end, def.id).toBeGreaterThan(start);
+        expect(end, def.id).toBeLessThanOrEqual(n);
+        expect((n - end) / sr, `${def.id} release`).toBeLessThanOrEqual(0.35);
+        expect((end - start) / sr, `${def.id} loop`).toBeGreaterThan(0.2);
+        for (const c of data.channels) {
+          const loop = c.subarray(start, end);
+          const diffs = Array.from({ length: loop.length - 1 }, (_, i) => Math.abs(loop[i + 1] - loop[i])).sort((a, b) => a - b);
+          const p999 = diffs[Math.floor(diffs.length * 0.999)];
+          // the step across the wrap is an ordinary step
+          expect(Math.abs(c[start] - c[end - 1]), `${def.id} seam`).toBeLessThanOrEqual(p999 * 1.5 + 1e-4);
+          // the level holds steady along the loop
+          const w = Math.round(0.04 * sr);
+          const levels = Array.from({ length: Math.floor(loop.length / w) }, (_, k) => rms(loop, k * w, (k + 1) * w));
+          const mid = [...levels].sort((a, b) => a - b)[Math.floor(levels.length / 2)];
+          for (const l of levels) {
+            expect(l, `${def.id} level`).toBeGreaterThan(mid * 0.5);
+            expect(l, `${def.id} level`).toBeLessThan(mid * 1.6);
+          }
+          // the release dies away
+          expect(rms(c, end, n), def.id).toBeLessThan(rms(loop) * 0.8);
+        }
+      }
+    }
+    // sounds that are not held say so
+    expect(renderSound(soundById('impact')!, { bpm: 120, tonic: 0, mode: 'minor', values: {} }, sr).sustain).toBeUndefined();
+  });
+
+  it('the air horn is a single blast: no pattern, and its echo only sounds in the release', () => {
+    const def = soundById('airhorn')!;
+    expect(def.params.some((p) => p.id === 'pattern')).toBe(false);
+    const sr = 22050;
+    const dry = renderSound(def, { bpm: 120, tonic: 0, mode: 'minor', values: { echo: 0 } }, sr);
+    const wet = renderSound(def, { bpm: 120, tonic: 0, mode: 'minor', values: { echo: 1 } }, sr);
+    const { start, end } = wet.sustain!;
+    expect(start).toBe(dry.sustain!.start);
+    expect(end).toBe(dry.sustain!.end);
+    expect(wet.channels[0].length / sr).toBeGreaterThan(0.55);
+    expect(wet.channels[0].length / sr).toBeLessThan(0.9);
+    // the held part has the same shape with and without echo (only the overall level differs)
+    const a = dry.channels[0].subarray(start, end);
+    const b = wet.channels[0].subarray(start, end);
+    const k = rms(a) / rms(b);
+    let worst = 0;
+    for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i] * k));
+    expect(worst).toBeLessThan(0.02);
   });
 
   it('a riser lasts exactly its bars and gets louder', () => {

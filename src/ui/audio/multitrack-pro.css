@@ -1,0 +1,443 @@
+/* Audio Pro ▸ Multitrack: automation lanes, the wobble insert, instrument tracks and the piano
+   roll. Kept apart from audio.css; uses its variables (set on .ap-root). */
+
+/* ── track headers ── */
+.ap-mt-head.is-inst {
+  gap: 3px;
+}
+.ap-mt-inst {
+  width: 100%;
+  height: 20px;
+  padding: 0 4px !important;
+  font-size: 11px !important;
+}
+.ap-ms.ap-ms-icon {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+}
+.ap-ms.is-on {
+  background: #18392f;
+  border-color: var(--ap-accent);
+  color: #9ff0d6;
+}
+.ap-mt-adds {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  padding: 6px 8px;
+  background: var(--ap-panel);
+  border-top: 1px solid var(--ap-line);
+}
+.ap-mt-add-inst {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ── automation lanes ── */
+.ap-mt-auto {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid var(--ap-line);
+  background: #0d1116;
+  outline: none;
+}
+.ap-mt-auto:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--ap-accent-2);
+}
+.ap-mt-auto svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  touch-action: none;
+  cursor: cell;
+}
+.ap-mt-auto.is-pencil svg {
+  cursor: crosshair;
+}
+.ap-mt-auto circle {
+  cursor: grab;
+}
+.ap-auto-hint {
+  fill: var(--ap-muted);
+  font-size: 10.5px;
+  pointer-events: none;
+  user-select: none;
+}
+.ap-auto-box {
+  fill: rgba(79, 179, 255, 0.12);
+  stroke: #4fb3ff;
+  stroke-dasharray: 4 3;
+}
+.ap-auto-tag {
+  position: absolute;
+  z-index: 3;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #ffd166;
+  color: #1a1405;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ap-mt-lanehead,
+.ap-mt-addlane {
+  display: flex;
+  border-bottom: 1px solid var(--ap-line);
+  border-left: 4px solid;
+  background: #12161d;
+  padding: 0 6px 0 14px;
+}
+.ap-mt-lanehead {
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+.ap-mt-lanehead-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+.ap-mt-lanehead-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.ap-mt-lanehead-name {
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ap-mt-lanehead-val {
+  margin-left: auto;
+  color: var(--ap-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ap-mt-lanehead-warn {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #4a3a1c;
+  color: var(--ap-amber);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: help;
+}
+.ap-mt-lanehead-btns {
+  display: flex;
+  gap: 2px;
+}
+.ap-mt-lanehead-btns .ap-icon {
+  width: 20px;
+  height: 18px;
+}
+.ap-icon.is-on {
+  background: #18392f;
+  color: #9ff0d6;
+}
+.ap-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ap-mt-addlane {
+  align-items: center;
+}
+.ap-mt-addlane select {
+  width: 100%;
+  height: 20px;
+  padding: 0 4px !important;
+  font-size: 11px !important;
+  cursor: pointer;
+}
+.ap-mt-addrow {
+  border-bottom: 1px solid var(--ap-line);
+  background: repeating-linear-gradient(135deg, #0d1116, #0d1116 6px, #10141a 6px, #10141a 12px);
+}
+
+/* ── note clips ── */
+.ap-clip-notes {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.ap-clip.is-editing {
+  box-shadow: 0 0 0 2px #9ff0d6;
+}
+.ap-mt-rendering {
+  color: var(--ap-amber);
+  border-color: #5a4520;
+}
+
+/* ── the wobble insert ── */
+.ap-wob {
+  position: fixed;
+  z-index: 60;
+  width: 300px;
+  padding: 8px 10px 10px;
+  border: 1px solid #343b48;
+  border-radius: 8px;
+  background: var(--ap-panel-2);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ap-wob-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ap-wob-track {
+  flex: 1;
+  min-width: 0;
+  color: var(--ap-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ap-wob-on {
+  font-size: 12px;
+  color: var(--ap-text);
+}
+.ap-wob-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ap-wob-body.is-off {
+  opacity: 0.55;
+}
+.ap-wob-body .ap-inline-field select {
+  flex: 1;
+  min-width: 0;
+}
+.ap-wob-shapes button {
+  padding: 3px 8px;
+}
+.ap-wob-knobs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  justify-items: center;
+}
+.ap-wob-note {
+  margin: 0;
+  color: var(--ap-muted);
+  font-size: 11px;
+}
+.ap-wob-auto {
+  display: flex;
+  gap: 6px;
+}
+
+/* ── piano roll ── */
+.ap-pr {
+  flex: none;
+  height: clamp(220px, 38vh, 360px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--ap-line);
+  background: #0b0e13;
+  outline: none;
+}
+.ap-pr.ap-pr-empty {
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  color: var(--ap-muted);
+  text-align: center;
+  line-height: 1.5;
+}
+.ap-pr-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--ap-panel);
+  border-bottom: 1px solid var(--ap-line);
+}
+.ap-pr-bar .ap-btn {
+  height: 24px;
+}
+.ap-pr-bar .ap-inline-field input {
+  width: 56px;
+}
+.ap-pr-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 180px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ap-pr-count {
+  color: var(--ap-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ap-pr-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.ap-pr-side {
+  width: 176px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  overflow-y: auto;
+  background: var(--ap-panel);
+  border-right: 1px solid var(--ap-line);
+}
+.ap-pr-inst,
+.ap-pr-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ap-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.ap-pr-inst select {
+  font-weight: 700;
+}
+.ap-pr-desc {
+  margin: 0;
+  color: var(--ap-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ap-pr-params {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px 0;
+  justify-items: center;
+}
+.ap-pr-choice {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+}
+.ap-pr-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ap-pr-rulerrow,
+.ap-pr-velrow {
+  flex: none;
+  display: flex;
+}
+.ap-pr-corner {
+  flex: none;
+  background: #0b0e13;
+  border-bottom: 1px solid var(--ap-line);
+}
+.ap-pr-ruler,
+.ap-pr-vel {
+  flex: 1;
+  min-width: 0;
+  display: block;
+}
+.ap-pr-ruler {
+  border-bottom: 1px solid var(--ap-line);
+}
+.ap-pr-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.ap-pr-keys {
+  flex: none;
+  display: block;
+  height: 100%;
+  cursor: pointer;
+  border-right: 1px solid var(--ap-line);
+}
+.ap-pr-gridwrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.ap-pr-grid {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+.ap-pr-hint {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(11, 14, 19, 0.85);
+  color: var(--ap-muted);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.ap-pr-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
+  pointer-events: none;
+  display: none;
+}
+.ap-pr-velrow {
+  border-top: 1px solid var(--ap-line);
+}
+.ap-pr-vel-label {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--ap-muted);
+  font-size: 10px;
+  font-weight: 600;
+  border-right: 1px solid var(--ap-line);
+  background: #0b0e13;
+}
+.ap-pr-vel {
+  cursor: ns-resize;
+  touch-action: none;
+}
+.ap-pr-scrollrow {
+  flex: none;
+  background: #0b0e13;
+  border-top: 1px solid var(--ap-line);
+}

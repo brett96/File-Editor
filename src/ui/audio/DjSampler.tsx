@@ -1,16 +1,19 @@
 /**
  * DJ ▸ Beats & samples: a beat player and eight sample pads that play in time with the decks.
  *
- * The beat and the tempo-tied pads (wubs, risers, sirens …) run on a clock that follows deck A,
- * deck B, or runs free at a tempo you type. Following a deck, they are made at that deck's tempo
- * and in its key (or a key you pick) and locked to its beat grid, so a beat started over a
- * record lands on the record's beat and stays there while you ride the tempo fader.
+ * The beat and the tempo-tied pads (wubs, risers, sirens …) run on a clock that follows a deck
+ * or runs free at a tempo you type. Following a deck, they are made at that deck's tempo and in
+ * its key (or a key you pick) and locked to its beat grid — a live grid too, so they stay on a
+ * live band's beat as its drummer drifts — while you ride the tempo fader.
+ *
+ * One-shot pads play while held (an air horn lasts as long as the pad is down); loops start on
+ * a press and stop on the next.
  *
  * The beat and pads go to the master after the crossfader (they stay up whichever deck is live)
  * and to the headphone cue.
  */
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { ChevronDown, ChevronRight, Headphones, Pencil, Play, RotateCcw, Square, X } from 'lucide-react';
+import { Headphones, Pencil, Play, RotateCcw, Square, X } from 'lucide-react';
 import { cx } from '../components';
 import { BEAT_PRESETS, GENRES, clonePattern, patternTonic, presetById } from '../../core/audio/beats';
 import { SOUNDS, SOUND_CATEGORIES, soundById, type SoundCategory } from '../../core/audio/sounds';
@@ -19,6 +22,8 @@ import { NOTE_NAMES } from '../../core/audio/synth';
 import { PAD_SLOTS } from '../../core/audio/sampler-core';
 import { Knob, useFrame } from './controls';
 import type { DjMixer } from './dj-engine';
+import type { BeatGrid } from '../../core/audio/beatgrid';
+import { holdProps, pressProps } from './touch';
 import { synthRender } from './synth-client';
 import { PAD_KEYS, RENDER_SR, beatById, ensureLibrary, isPreset, keyName, patternAt, resetPads, setPad, soundBeats, soundSettings, type Mode } from './library';
 import type { AudioStore } from './store';
@@ -27,36 +32,47 @@ import type { AudioView } from './AudioWorkstation';
 /** What the sampler needs to know about a deck. */
 export interface SamplerDeck {
   loaded: boolean;
-  /** the track's own tempo */
-  bpm: number | null;
+  /** the track's beat grid (its typical tempo is grid.bpm) */
+  grid: BeatGrid | null;
   /** the tempo fader (1 = original speed) */
   tempo: number;
-  /** seconds */
-  firstBeat: number;
-  /** the key as it is heard now (key lock and tempo taken into account) */
+  /** the key as it is heard now (key lock, key shift and tempo taken into account) */
   key: KeyResult | null;
 }
 
-type Follow = 0 | 1 | 'free';
+/** the deck the clock follows, or its own tempo */
+type Follow = number | 'free';
+const LETTERS = ['A', 'B', 'C', 'D'];
+
+/** the pads as the DJ view plays them (keys, MIDI, Controls) */
+export interface PadHandle {
+  press(k: number): void;
+  release(k: number): void;
+  /** start / stop the beat */
+  beat(): void;
+  stop(): void;
+}
 
 const CAT_COLORS: Record<SoundCategory, string> = { bass: '#ff8a5b', fx: '#ffd166', computer: '#5ee6d0', background: '#a3b8ff' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const filterFmt = (v: number) => (Math.abs(v) < 0.03 ? 'Off' : v < 0 ? `LP ${Math.round(-v * 100)}` : `HP ${Math.round(v * 100)}`);
 
-export function DjSampler({ store, mixer, decks, active, quantize, onError, showView, keyRef }: {
+export function DjSampler({ store, mixer, decks, active, quantize, onError, showView, padRef }: {
   store: AudioStore;
   mixer: DjMixer | null;
-  decks: [SamplerDeck, SamplerDeck];
+  /** the decks on screen */
+  decks: SamplerDeck[];
+  /** on screen (the beat lights move) */
   active: boolean;
   quantize: boolean;
   onError: (msg: string) => void;
   showView: (v: AudioView) => void;
-  keyRef: MutableRefObject<((key: string) => boolean) | null>;
+  padRef: MutableRefObject<PadHandle | null>;
 }) {
   ensureLibrary(store);
   const pattern = store.djBeat ?? presetById('house')!;
   const pads = store.pads ?? [];
-  const [open, setOpen] = useState(true);
+  const open = true;
   const [follow, setFollow] = useState<Follow>(0);
   const [freeBpm, setFreeBpm] = useState(pattern.bpm);
   const [keyChoice, setKeyChoice] = useState<number | 'auto'>('auto');
@@ -72,9 +88,9 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
   const lights = useRef<(HTMLSpanElement | null)[]>([]);
 
   // ── the clock: a deck's tempo and beat grid, or a tempo of its own ──
-  const fd = follow === 'free' ? null : decks[follow];
-  const following = !!(fd && fd.loaded && fd.bpm);
-  const tempo = following ? fd!.bpm! * fd!.tempo : freeBpm;
+  const fd = follow === 'free' ? null : (decks[follow] ?? null);
+  const following = !!(fd && fd.loaded && fd.grid);
+  const tempo = following ? fd!.grid!.bpm * fd!.tempo : freeBpm;
   const tempoR = Math.round(tempo * 100) / 100;
   const pk = patternTonic(pattern);
   const deckKey = fd?.loaded ? fd.key : null;
@@ -94,9 +110,13 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
 
   useEffect(() => {
     if (!mixer) return;
-    mixer.followDeck(following ? { deck: follow as number, bpm: fd!.bpm!, firstBeat: fd!.firstBeat } : null, tempo);
+    mixer.followDeck(following ? { deck: follow as number, grid: fd!.grid! } : null, tempo);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mixer, following, follow, fd?.bpm, fd?.firstBeat, tempo]);
+  }, [mixer, following, follow, fd?.grid, tempo]);
+  // a deck taken off the screen (four decks back to two): follow the first one
+  useEffect(() => {
+    if (follow !== 'free' && follow >= decks.length) setFollow(0);
+  }, [follow, decks.length]);
 
   // sounds are made again at a new tempo once the tempo fader rests (until then they are read faster or slower)
   const [renderBpm, setRenderBpm] = useState(tempoR);
@@ -149,7 +169,7 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
       synthRender({ kind: 'sound', soundId: def.id, settings: soundSettings(renderBpm, key.tonic, key.mode, p.values), sr: RENDER_SR }, `dj-pad-${k}`).then(
         (d) => {
           if (!d || sigs.current[k] !== sig) return;
-          mixer.sampler.setPad(k, d, def.loop, soundBeats(def, d, renderBpm));
+          mixer.sampler.setPad(k, d, def.loop, soundBeats(def, d, renderBpm), (d as { sustain?: { start: number; end: number } }).sustain);
           setReady((r) => r.map((x, j) => (j === k ? true : x)));
         },
         (err) => onError(`Pad ${k + 1} could not be made: ${err instanceof Error ? err.message : String(err)}`),
@@ -159,10 +179,10 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
   }, [mixer, padSig.join('|')]);
 
   // ── levels ──
-  useEffect(() => mixer?.sampler.setBeatLevel(beatVol), [mixer, beatVol]);
-  useEffect(() => mixer?.sampler.setBeatFilter(beatFilter), [mixer, beatFilter]);
-  useEffect(() => mixer?.sampler.setPadLevel(padVol), [mixer, padVol]);
-  useEffect(() => mixer?.sampler.setCue(cue), [mixer, cue]);
+  useEffect(() => { mixer?.sampler.setBeatLevel(beatVol); }, [mixer, beatVol]);
+  useEffect(() => { mixer?.sampler.setBeatFilter(beatFilter); }, [mixer, beatFilter]);
+  useEffect(() => { mixer?.sampler.setPadLevel(padVol); }, [mixer, padVol]);
+  useEffect(() => { mixer?.sampler.setCue(cue); }, [mixer, cue]);
 
   useEffect(() => {
     if (!mixer) return;
@@ -192,17 +212,13 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
     resume();
     mixer.sampler.send({ type: 'beat-play', on: !beatOn });
   };
-  const trigger = (k: number) => {
+  const press = (k: number) => {
     if (!mixer || !pads[k] || !ready[k]) return;
     resume();
-    mixer.sampler.send({ type: 'trigger', slot: k, quantize });
+    mixer.sampler.press(k, quantize);
   };
-  keyRef.current = (k: string) => {
-    const i = PAD_KEYS.indexOf(k);
-    if (i < 0) return false;
-    trigger(i);
-    return true;
-  };
+  const release = (k: number) => mixer?.sampler.release(k);
+  padRef.current = { press, release, beat: toggleBeat, stop: () => mixer?.sampler.send({ type: 'stop-pads' }) };
 
   const chooseBeat = (id: string) => {
     const p = beatById(store, id);
@@ -222,15 +238,12 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
   };
 
   const sentFromSounds = !isPreset(pattern.id) && !store.userBeats.some((b) => b.id === pattern.id);
-  const deckName = follow === 'free' ? '' : follow ? 'B' : 'A';
+  const deckName = follow === 'free' ? '' : LETTERS[follow];
 
   return (
     <section className={cx('ap-smp', !open && 'is-closed')} aria-label="Beats and samples">
       <div className="ap-smp-row">
-        <button type="button" className="ap-smp-title" aria-expanded={open} onClick={() => setOpen((v) => !v)} title={open ? 'Hide the pads and the beat settings (anything playing carries on, and the pad keys still work)' : 'Show the eight sample pads and the beat settings (clock, tempo, key and levels)'}>
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Beats &amp; samples
-        </button>
-        <button type="button" className={cx('ap-btn', 'ap-play', beatOn && 'is-on')} disabled={!mixer || !beatReady} onClick={toggleBeat} aria-label={beatOn ? 'Stop the beat' : 'Start the beat'} title={beatOn ? 'Stop the beat' : 'Start the beat: it comes in on the next beat, in time with the clock (the deck it follows, or its own tempo)'}>
+        <button type="button" className={cx('ap-btn', 'ap-play', beatOn && 'is-on')} disabled={!mixer || !beatReady} {...pressProps(toggleBeat)} aria-label={beatOn ? 'Stop the beat' : 'Start the beat'} title={beatOn ? 'Stop the beat' : 'Start the beat: it comes in on the next beat, in time with the clock (the deck it follows, or its own tempo)'} data-control="pads.beat">
           {beatOn ? <Square size={13} /> : <Play size={15} />}
         </button>
         <select className="ap-smp-beat" value={pattern.id} onChange={(e) => chooseBeat(e.target.value)} aria-label="Beat" title={`Beat: ${pattern.name}${pattern.description ? `. ${pattern.description}` : ''}\nPick a genre groove or one of My beats; a playing beat switches over without stopping. When no deck's tempo is followed, the tempo changes to the new beat's own.`}>
@@ -255,9 +268,9 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
         {open && (
           <>
             <div className="ap-seg" role="group" aria-label="Beat clock">
-              {([0, 1, 'free'] as Follow[]).map((f) => (
-                <button key={String(f)} type="button" className={cx(follow === f && 'is-on')} aria-pressed={follow === f} onClick={() => setFollow(f)} title={f === 'free' ? 'Free: the beat and pads run at the tempo you type, not tied to a deck' : `Follow deck ${f ? 'B' : 'A'}: the beat and pads take its tempo and beat grid (and its key, with Key on auto), so they stay in time with it even when you move its tempo fader`}>
-                  {f === 'free' ? 'Free' : f ? 'B' : 'A'}
+              {([...decks.map((_, i) => i), 'free'] as Follow[]).map((f) => (
+                <button key={String(f)} type="button" className={cx(follow === f && 'is-on')} aria-pressed={follow === f} onClick={() => setFollow(f)} title={f === 'free' ? 'Free: the beat and pads run at the tempo you type, not tied to a deck' : `Follow deck ${LETTERS[f]}: the beat and pads take its tempo and beat grid (and its key, with Key on auto), so they stay in time with it even when you move its tempo fader or its band speeds up`}>
+                  {f === 'free' ? 'Free' : LETTERS[f]}
                 </button>
               ))}
             </div>
@@ -329,20 +342,13 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
                   className={cx('ap-smp-pad', !!on && 'is-on', !!p && !ready[k] && 'is-loading')}
                   style={{ borderColor: color, ['--pad' as string]: color }}
                   disabled={!p || !mixer}
-                  onPointerDown={(e) => {
-                    if (e.button === 0) trigger(k);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      trigger(k);
-                    }
-                  }}
+                  {...holdProps(() => press(k), () => release(k))}
                   title={
                     def
-                      ? `Pad ${k + 1} (${PAD_KEYS[k].toUpperCase()}), ${def.name}: ${def.loop ? `a loop, press to start it ${quantize ? 'on the next beat (Quantize is on)' : 'at once, in time with the clock (Quantize is off)'}; press again to stop` : `a one-shot, plays ${def.synced ? (quantize ? 'from the next beat (Quantize is on)' : 'at once (Quantize is off)') : 'at once'}; press again to restart it`}.${ready[k] ? '' : ' Getting it ready…'}\n${def.description}`
+                      ? `Pad ${k + 1} (${PAD_KEYS[k].toUpperCase()}), ${def.name}: ${def.loop ? `a loop, press to start it ${quantize ? 'on the next beat (Quantize is on)' : 'at once, in time with the clock (Quantize is off)'}; press again to stop` : `plays while you hold the pad${def.synced && quantize ? ', from the next beat (Quantize is on)' : ''} and stops when you let go${['airhorn', 'siren', 'modem'].includes(def.id) ? ' (hold it for a long blast, tap it for a short one)' : ''}`}.${ready[k] ? '' : ' Getting it ready…'}\n${def.description}`
                       : `Pad ${k + 1} (${PAD_KEYS[k].toUpperCase()}) is empty: press Edit pads to choose a sound, or use Put on pad in Sounds`
                   }
+                  data-control={`pads.p${k + 1}`}
                 >
                   <span className="ap-smp-pad-key">{k + 1} · {PAD_KEYS[k].toUpperCase()}</span>
                   <span className="ap-smp-pad-name">{def?.name ?? 'Empty'}</span>
@@ -352,7 +358,7 @@ export function DjSampler({ store, mixer, decks, active, quantize, onError, show
             })}
           </div>
           <div className="ap-smp-padtools">
-            <button type="button" className="ap-btn ap-text" disabled={!mixer || !padMask} onClick={() => mixer?.sampler.send({ type: 'stop-pads' })} title="Stop pads: stops every pad that is playing (the beat carries on)">
+            <button type="button" className="ap-btn ap-text" disabled={!mixer || !padMask} {...pressProps(() => mixer?.sampler.send({ type: 'stop-pads' }))} title="Stop pads: stops every pad that is playing (the beat carries on)" data-control="pads.stop">
               <Square size={12} /> Stop pads
             </button>
             <button type="button" className={cx('ap-btn', 'ap-text', editPads && 'is-on')} aria-pressed={editPads} onClick={() => setEditPads((v) => !v)} title={editPads ? 'Done: back to playing the pads' : "Edit pads: choose each pad's sound, open it in Sounds to change its settings, or clear it"}>

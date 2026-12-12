@@ -1,0 +1,345 @@
+/* Controls panel (keyboard + MIDI mapping). Self-contained: it renders in a portal outside
+   .ap-root, so it carries its own copy of the Audio Pro colours. */
+.ap-map-overlay {
+  --ap-bg: #0f1217;
+  --ap-panel: #161a21;
+  --ap-panel-2: #1c212a;
+  --ap-line: #272d38;
+  --ap-text: #d7dce4;
+  --ap-muted: #8a93a3;
+  --ap-accent: #38c7a0;
+  --ap-accent-2: #4fb3ff;
+  --ap-warn: #ff6b6b;
+  --ap-amber: #ffb347;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(5, 7, 10, 0.62);
+  color: var(--ap-text);
+  font-size: 12.5px;
+  color-scheme: dark;
+}
+.ap-map-overlay.is-picking {
+  background: transparent;
+  pointer-events: none;
+  place-items: end end;
+}
+.ap-map-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, 100%);
+  max-height: min(720px, 100%);
+  min-height: 0;
+  background: var(--ap-panel);
+  border: 1px solid #353d4b;
+  border-radius: 10px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  outline: none;
+}
+.ap-map-overlay.is-picking .ap-map-dialog {
+  pointer-events: auto;
+  width: min(440px, 46vw);
+  max-height: 58vh;
+}
+.ap-map-dialog *:focus-visible {
+  outline: 2px solid var(--ap-accent-2);
+  outline-offset: 1px;
+}
+.ap-map-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ap-line);
+  color: var(--ap-accent);
+}
+.ap-map-head h2 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ap-text);
+}
+.ap-map-sub {
+  color: var(--ap-muted);
+}
+.ap-map-spacer {
+  flex: 1;
+}
+.ap-map-midi {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--ap-bg);
+  border-bottom: 1px solid var(--ap-line);
+  color: var(--ap-muted);
+}
+.ap-map-warn {
+  color: var(--ap-amber);
+}
+.ap-map-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid #27a583;
+  border-radius: 999px;
+  background: #18392f;
+  color: #9ff0d6;
+}
+.ap-map-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+.ap-map-search {
+  display: flex;
+  flex: 1 1 160px;
+  align-items: center;
+  gap: 6px;
+  min-width: 140px;
+  padding: 0 8px;
+  height: 28px;
+  background: #0b0e13;
+  border: 1px solid var(--ap-line);
+  border-radius: 6px;
+  color: var(--ap-muted);
+}
+.ap-map-search input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--ap-text);
+  font: inherit;
+  outline: none;
+}
+.ap-map-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--ap-line);
+  border-radius: 6px;
+  background: var(--ap-panel-2);
+  color: var(--ap-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ap-map-btn:hover:not(:disabled) {
+  background: #252b36;
+  border-color: #353d4b;
+}
+.ap-map-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.ap-map-btn.is-on {
+  background: #18392f;
+  border-color: var(--ap-accent);
+  color: #9ff0d6;
+}
+.ap-map-btn.ap-map-icon {
+  width: 26px;
+  padding: 0;
+}
+.ap-map-btn.ap-map-danger {
+  background: #4a1f24;
+  border-color: var(--ap-warn);
+  color: #ffd0d0;
+}
+.ap-map-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ap-amber);
+}
+.ap-map-status {
+  min-height: 18px;
+  padding: 0 12px 6px;
+  color: var(--ap-muted);
+}
+.ap-map-status.is-ok {
+  color: var(--ap-accent);
+}
+.ap-map-status.is-warn {
+  color: var(--ap-amber);
+}
+.ap-map-status.is-info {
+  color: var(--ap-accent-2);
+}
+.ap-map-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--ap-line);
+  background: var(--ap-bg);
+}
+.ap-map-group h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 5px 12px;
+  background: var(--ap-panel-2);
+  border-bottom: 1px solid var(--ap-line);
+  color: var(--ap-accent-2);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ap-map-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 190px) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid #1a1f27;
+}
+.ap-map-row:hover {
+  background: #131820;
+}
+.ap-map-row.is-learning {
+  background: #2a2412;
+  box-shadow: inset 2px 0 0 var(--ap-amber);
+}
+.ap-map-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ap-map-badge {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #1d3550;
+  color: var(--ap-accent-2);
+  font-size: 10px;
+}
+.ap-map-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.ap-map-none {
+  color: #5b6475;
+  font-style: italic;
+}
+.ap-map-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 3px 1px 7px;
+  border: 1px solid var(--ap-line);
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.ap-map-foot .ap-map-chip {
+  padding-right: 7px;
+}
+.ap-map-chip.is-default {
+  background: var(--ap-panel-2);
+  color: var(--ap-muted);
+}
+.ap-map-chip.is-custom {
+  background: #18392f;
+  border-color: #27a583;
+  color: #9ff0d6;
+}
+.ap-map-chip-x {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.ap-map-chip-x:hover {
+  background: rgba(255, 107, 107, 0.25);
+  color: #ffd0d0;
+  opacity: 1;
+}
+.ap-map-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.ap-map-btn.is-learning {
+  background: #3a2f12;
+  border-color: var(--ap-amber);
+  color: var(--ap-amber);
+}
+.ap-map-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--ap-muted);
+}
+.ap-map-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--ap-line);
+  color: var(--ap-muted);
+  font-size: 11.5px;
+}
+.ap-map-overlay.is-picking .ap-map-row {
+  grid-template-columns: 1fr auto;
+}
+.ap-map-overlay.is-picking .ap-map-chips {
+  grid-column: 1 / -1;
+  order: 3;
+}
+.ap-map-overlay.is-picking .ap-map-sub,
+.ap-map-overlay.is-picking .ap-map-foot {
+  display: none;
+}
+
+/* on-screen learn: controls become targets, the one being learned glows */
+body.ap-map-picking [data-control] {
+  cursor: crosshair !important;
+  outline: 1px dashed rgba(79, 179, 255, 0.65);
+  outline-offset: 1px;
+}
+body.ap-map-picking [data-control]:hover {
+  outline: 2px solid var(--ap-accent-2, #4fb3ff);
+}
+.ap-map-learning,
+[data-map-learning] {
+  outline: 2px solid #ffb347 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 12px rgba(255, 179, 71, 0.7);
+  animation: ap-map-pulse 1s ease-in-out infinite;
+}
+@keyframes ap-map-pulse {
+  50% {
+    box-shadow: 0 0 3px rgba(255, 179, 71, 0.3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ap-map-learning,
+  [data-map-learning] {
+    animation: none;
+  }
+}
